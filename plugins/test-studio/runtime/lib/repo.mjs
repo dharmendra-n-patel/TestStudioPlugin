@@ -1,0 +1,132 @@
+// What every ts-* skill needs about the repo, as ts does it (TestStudio.Local: Repo, RepoSettings, Init, RepoLock,
+// UrlCheck, Loopback; ApplicationTarget's route rules). The files are ts's own, so ts and the skills share a repo.
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { failActive } from './progress.mjs';
+
+export const FOLDER = '.teststudio';
+export const FORMAT = 1;
+/** The local-only entries in .teststudio/.gitignore: ts's, plus the skills' scan folder. */
+export const IGNORED = ['flows/proposed/', 'pages.json', 'scans/', 'results/', 'skill-scans/', '.lock'];
+
+/** An error whose message is for the user, with ts's exit code: 2 usage, 3 unreachable, 4 locked. */
+export class UserError extends Error { constructor(code, message) { super(message); this.code = code; } }
+
+/** The nearest folder from `start` upward with .teststudio/teststudio.json, or null. */
+export function findRepo(start = process.cwd()) {
+  for (let d = resolve(start); ; d = dirname(d)) {
+    if (existsSync(join(d, FOLDER, 'teststudio.json'))) return d;
+    if (dirname(d) === d) return null;
+  }
+}
+
+/** The repo for a command, or a UserError saying how to set one up. */
+export function requireRepo(start) {
+  return findRepo(start) ?? (() => { throw new UserError(2, 'No .teststudio/teststudio.json here or above. Set it up with the ts-discover skill (it takes the app\'s URL) or ts init.'); })();
+}
+
+export const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
+
+/** Written to a temporary name and moved into place, with ts's format number, as LocalFile does. */
+export function writeJson(file, value) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file + '.tmp', JSON.stringify({ format: FORMAT, ...value }, null, 2) + '\n');
+  renameSync(file + '.tmp', file);
+}
+
+/** teststudio.json with ts's defaults; a newer format than this knows is refused. */
+export function loadSettings(repo) {
+  const s = readJson(join(repo, FOLDER, 'teststudio.json'));
+  if ((s.format ?? 0) > FORMAT) throw new UserError(2, 'teststudio.json was written by a newer version of ts. Update the skills.');
+  return {
+    baseUrl: 'http://localhost:5000', includeRoutes: [], excludeRoutes: [], startPages: [], standard: 'Wcag22AA',
+    allowDataChanges: false, browser: 'chrome', testBrowsers: [], ...s,
+    checks: { crawl: true, keyboard: true, uiCheck: true, tree: true, ...(s.checks ?? {}) },
+  };
+}
+
+/** ts init: writes .teststudio/ at `root`; on an existing one, adds only what's missing. Returns a line per change. */
+export function initRepo(root, url) {
+  const dir = join(root, FOLDER), done = [];
+  const rel = p => relative(root, p).replace(/\\/g, '/');
+  mkdirSync(dir, { recursive: true });
+  const settingsFile = join(dir, 'teststudio.json');
+  if (!existsSync(settingsFile)) {
+    writeJson(settingsFile, {
+      baseUrl: (url ?? 'http://localhost:5000').replace(/\/+$/, ''), includeRoutes: [], excludeRoutes: [], startPages: [], standard: 'Wcag22AA',
+      checks: { crawl: true, keyboard: true, uiCheck: true, tree: true }, allowDataChanges: false, browser: 'chrome', testBrowsers: [],
+    });
+    done.push(`Created ${rel(settingsFile)}`);
+  } else if (url) done.push(`Kept ${rel(settingsFile)} as it is; change its baseUrl to use ${url} every time.`);
+
+  const ignoreFile = join(dir, '.gitignore');
+  const ignore = existsSync(ignoreFile) ? readFileSync(ignoreFile, 'utf8').split(/\r?\n/) : null;
+  const missing = IGNORED.filter(e => !ignore?.some(l => l.trim() === e));
+  if (missing.length) {
+    const lines = [...(ignore ?? ['# Local to each developer: written by ts, never committed.']), ...missing].join('\n').trimEnd() + '\n';
+    writeFileSync(ignoreFile, lines);
+    done.push(ignore ? `Added ${missing.join(', ')} to ${rel(ignoreFile)}` : `Created ${rel(ignoreFile)}`);
+  }
+  for (const d of ['flows', 'marks'].map(x => join(dir, x)).filter(x => !existsSync(x))) { mkdirSync(d); done.push(`Created ${rel(d)}/`); }
+  return done;
+}
+
+/** Whether a URL's host is this machine. */
+export function isLoopback(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === 'localhost' || h === '[::1]' || /^127\./.test(h);
+  } catch { return false; }
+}
+
+export const isChromium = browser => !['firefox', 'webkit'].includes(browser);
+
+/** Route rules as discovery takes them: trimmed, a leading "/" added, no duplicates. */
+export const routeList = rules => [...new Map((Array.isArray(rules) ? rules : String(rules ?? '').split('\n'))
+  .map(x => x.trim()).filter(Boolean).map(x => (x.startsWith('/') || x.startsWith('*') ? x : '/' + x)).map(x => [x.toLowerCase(), x])).values()];
+
+/** Whole-path, case-insensitive match with * wildcards; a trailing slash is ignored (except on the root). */
+export function routeMatches(pattern, path) {
+  const trim = p => (p.length > 1 ? p.replace(/\/+$/, '') : p);
+  const re = '^' + trim(pattern).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '.*') + '$';
+  return new RegExp(re, 'i').test(trim(path));
+}
+
+/** Whether discovery keeps a page at this path: not excluded, and included when there are include rules. */
+export function keepsRoute(settings, path) {
+  const include = routeList(settings.includeRoutes);
+  return !routeList(settings.excludeRoutes).some(p => routeMatches(p, path)) && (!include.length || include.some(p => routeMatches(p, path)));
+}
+
+/**
+ * One job per repo: ts holds .lock open without write sharing (RepoLock), so opening it for writing fails while ts
+ * runs. A file left behind with nothing holding it opens fine. Node can't deny sharing, so ts could still start while
+ * a skill runs. Released when the process exits.
+ */
+export function lockRepo(repo) {
+  const file = join(repo, FOLDER, '.lock');
+  let fd;
+  try { fd = openSync(file, existsSync(file) ? 'r+' : 'wx'); }
+  catch { throw new UserError(4, 'Another Test Studio job (ts, ts ui or a skill) is running in this repo. Wait for it to finish.'); }
+  process.on('exit', () => { try { closeSync(fd); unlinkSync(file); } catch { } });
+}
+
+/** Throws a UserError (3) when the app doesn't answer within 10 seconds. */
+export async function ensureAnswering(baseUrl) {
+  try { await fetch(baseUrl, { signal: AbortSignal.timeout(10_000), redirect: 'manual' }); }
+  catch { throw new UserError(3, `${baseUrl} isn't answering. Start the app, or fix baseUrl in .teststudio/teststudio.json.`); }
+}
+
+/** "3 pages", "1 page". */
+export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Runs `main`, printing a UserError's message and exiting with its code; either way the progress log says it failed. */
+export async function run(main) {
+  try { await main(); }
+  catch (e) {
+    failActive(e instanceof UserError ? e.message : `unexpected error: ${e.message}`);
+    if (!(e instanceof UserError)) throw e;
+    process.stderr.write(e.message + '\n');
+    process.exit(e.code);
+  }
+}

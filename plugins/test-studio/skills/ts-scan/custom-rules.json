@@ -1,0 +1,262 @@
+{
+ "generatedFrom": "src/TestStudio.Core/Accessibility/CustomRules.cs",
+ "walkCriteria": [
+  "2.1.1",
+  "2.1.2",
+  "2.4.3",
+  "2.4.7"
+ ],
+ "uiCheckCriteria": [
+  "1.4.4",
+  "1.4.10",
+  "1.4.12"
+ ],
+ "rules": {
+  "ts-keyboard-reachable": {
+   "source": "keyboard",
+   "help": "Controls must be reachable with the Tab key",
+   "description": "Someone who uses a keyboard, switch or voice control moves between controls with Tab. A control Tab never reaches can only be used with a mouse.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/keyboard.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag211"
+   ]
+  },
+  "ts-keyboard-trap": {
+   "source": "keyboard",
+   "help": "Focus must not get stuck",
+   "description": "Pressing Tab kept focus inside a few elements, so a keyboard user can't reach the rest of the page.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/no-keyboard-trap.html",
+   "impact": "critical",
+   "tags": [
+    "wcag2a",
+    "wcag212"
+   ]
+  },
+  "ts-focus-visible": {
+   "source": "keyboard",
+   "help": "Focused controls must show a visible focus indicator",
+   "description": "When the control had keyboard focus it looked exactly as it did without focus, so a keyboard user can't tell where they are.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/focus-visible.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2aa",
+    "wcag247"
+   ]
+  },
+  "ts-focus-order": {
+   "source": "keyboard",
+   "help": "Focus order should follow the visual order",
+   "description": "Pressing Tab moved focus far back up the page. That can be right (a new column), so a person should check the order makes sense.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/focus-order.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2a",
+    "wcag243"
+   ]
+  },
+  "ts-skip-link": {
+   "source": "keyboard",
+   "help": "A skip link must move focus to its target",
+   "description": "The page's skip link should take a keyboard user past the repeated header and navigation. This one points nowhere, opens another page, or focus didn't move.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/bypass-blocks.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2a",
+    "wcag241"
+   ]
+  },
+  "ts-dialog-focus": {
+   "source": "keyboard",
+   "help": "Opening a dialog must move focus into it",
+   "description": "After the dialog opened, focus stayed on the page behind it, so a keyboard or screen reader user may not know it opened or be able to reach it.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/focus-order.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag243"
+   ]
+  },
+  "ts-dialog-focus-contained": {
+   "source": "keyboard",
+   "help": "Tab must stay inside an open modal dialog",
+   "description": "Pressing Tab in a modal dialog moved focus to the page behind it, which the dialog covers.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/focus-order.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag243"
+   ]
+  },
+  "ts-dialog-escape": {
+   "source": "keyboard",
+   "help": "Escape should close a dialog",
+   "description": "Keyboard users expect Escape to close a dialog. This one stayed open.",
+   "helpUrl": "https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/",
+   "impact": "minor",
+   "tags": [
+    "best-practice"
+   ]
+  },
+  "ts-dialog-focus-return": {
+   "source": "keyboard",
+   "help": "Closing a dialog should return focus to the control that opened it",
+   "description": "After the dialog closed, focus went back to the start of the page, so a keyboard user has to find their place again.",
+   "helpUrl": "https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/",
+   "impact": "moderate",
+   "tags": [
+    "best-practice"
+   ]
+  },
+  "ts-text-clipped": {
+   "source": "ui-check",
+   "help": "Text should not be cut off",
+   "description": "The element's text is wider or taller than the box that shows it, and the overflow is hidden or ends in an ellipsis, so part of it can't be read unless the page offers it another way (a tooltip, a details view).",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/resize-text.html",
+   "impact": "moderate",
+   "tags": [
+    "best-practice"
+   ]
+  },
+  "ts-text-overlap": {
+   "source": "ui-check",
+   "help": "Text must not overlap other text",
+   "description": "Two pieces of text are drawn on top of each other, so neither can be read reliably.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/resize-text.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2aa",
+    "wcag144"
+   ]
+  },
+  "ts-reflow": {
+   "source": "ui-check",
+   "help": "Content must reflow at 320 CSS pixels",
+   "description": "At 320 px wide (what 400% zoom gives on a 1280 px screen) the page scrolls sideways or cuts text off, so people who zoom in have to scroll in two directions to read.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/reflow.html",
+   "impact": "serious",
+   "tags": [
+    "wcag21aa",
+    "wcag1410"
+   ]
+  },
+  "ts-resize-text": {
+   "source": "ui-check",
+   "help": "Text must stay readable at 200% zoom",
+   "description": "At 200% zoom (640 px wide) text is cut off or overlaps other text.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/resize-text.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2aa",
+    "wcag144"
+   ]
+  },
+  "ts-text-spacing": {
+   "source": "ui-check",
+   "help": "Text must survive increased text spacing",
+   "description": "With line height 1.5, paragraph spacing 2, letter spacing 0.12 and word spacing 0.16 (what readers with dyslexia often set), text is cut off or overlaps.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/text-spacing.html",
+   "impact": "serious",
+   "tags": [
+    "wcag21aa",
+    "wcag1412"
+   ]
+  },
+  "ts-line-length": {
+   "source": "ui-check",
+   "help": "Lines of text should not stretch too wide",
+   "description": "Lines average more than 100 characters, which makes it hard to find the start of the next line (Compose's \"text stretching\" check; WCAG 1.4.8 at level AAA).",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/visual-presentation.html",
+   "impact": "minor",
+   "tags": [
+    "best-practice"
+   ]
+  },
+  "ts-target-size-advisory": {
+   "source": "scanner",
+   "help": "Touch targets should be at least 44 by 44 pixels",
+   "description": "The control passes WCAG 2.2's 24 px minimum (axe checks that) but is smaller than the 44 px that platform guidelines recommend for touch (Android's 48 dp, Apple's 44 pt).",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html",
+   "impact": "minor",
+   "tags": [
+    "best-practice"
+   ]
+  },
+  "ts-clickable-no-role": {
+   "source": "scanner",
+   "help": "Clickable elements must be real controls",
+   "description": "The element looks clickable (a pointer cursor or a click handler) but is a plain element with no role and no keyboard focus, so screen readers don't announce it as a control and keyboard users can't use it.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/name-role-value.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag211",
+    "wcag412"
+   ]
+  },
+  "ts-focus-lost": {
+   "source": "keyboard",
+   "help": "Focus must not be lost when a control changes the page",
+   "description": "After the control was used, the content changed and focus went to the page itself, so a keyboard or screen reader user starts again from the top. Keep focus on the control, or move it to the new content (tabindex=\"-1\" on its heading, then focus()).",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/focus-order.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag243"
+   ]
+  },
+  "ts-view-heading": {
+   "source": "scanner",
+   "help": "A section opened in a page should start with a heading",
+   "description": "Clicking showed a different section of the page (a tab or a side-menu item), but it has no heading of its own, so a screen reader user moving by headings can't find where it starts or tell which section is shown (WCAG 2.4.10 at level AAA).",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/section-headings.html",
+   "impact": "moderate",
+   "tags": [
+    "best-practice"
+   ]
+  },
+  "ts-landmark-name": {
+   "source": "scanner",
+   "help": "Landmarks of the same kind should have different names",
+   "description": "The page has more than one landmark of this kind (navigation, complementary, search or region) and this one has no name, an empty one, or the same name as another, so a screen reader's landmark list can't tell them apart.",
+   "helpUrl": "https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/",
+   "impact": "moderate",
+   "tags": [
+    "best-practice"
+   ]
+  },
+  "ts-visible-label": {
+   "source": "scanner",
+   "help": "Fields must have a visible label",
+   "description": "The field is named only by aria-label, title or its placeholder, so a sighted user sees no label (a placeholder disappears once something is typed). Show a <label> for it, or point aria-labelledby at visible text.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/labels-or-instructions.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag332"
+   ]
+  },
+  "ts-placeholder-link": {
+   "source": "scanner",
+   "help": "Links should go where their href says",
+   "description": "The link's href names another address (or none: \"#\", \"javascript:\"), but clicking it runs a script that changes this page instead. Opening it in a new tab, copying it or bookmarking it leads elsewhere, Back and refresh lose the section, and a screen reader announces a link for something that acts as a tab or button. Give each section its own address, or make the control a button (aria-current or aria-selected for the one shown).",
+   "helpUrl": "https://www.w3.org/WAI/ARIA/apg/patterns/link/",
+   "impact": "moderate",
+   "tags": [
+    "best-practice"
+   ]
+  },
+  "ts-duplicate-name": {
+   "source": "scanner",
+   "help": "Controls that do different things should have different names",
+   "description": "Several links or buttons on the same page have the same name but go to different places or open different menus, so a screen reader user listing them can't tell them apart.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/link-purpose-in-context.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2a",
+    "wcag244"
+   ]
+  }
+ }
+}

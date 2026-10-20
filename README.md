@@ -1,0 +1,55 @@
+# Test Studio plugin for Claude Code
+
+Test Studio's page discovery and accessibility scans, as Claude Code skills. They work in any repo, with no `ts` tool,
+.NET or database. They need Node.js 20 or later and Chrome or Edge.
+
+| Skill | What it does |
+|---|---|
+| `test-studio:ts-discover` | Finds the app's pages and views into `.teststudio/pages.json`. It sets up `.teststudio/` first when there's none. |
+| `test-studio:ts-auth` | Opens a browser window for you to sign in (IU Login, Entra ID, the app's own form). The session is saved outside the repo. |
+| `test-studio:ts-scan` | Scans the pages (axe-core plus Test Studio's keyboard, UI and clickable-area checks), compares with the last scan, writes an HTML report, and helps fix issues in the source. |
+
+Ask in plain words, such as "discover the app at http://localhost:5000", "sign in for scanning" or "scan
+/projects/5", or call a skill by name. Scans are read-only: no forms are submitted, and nothing that looks
+destructive is clicked. The first run installs Playwright and axe-core into the plugin, once.
+
+Discovery and scans run in the background. Claude follows them with Claude Code's Monitor tool, so the session shows
+where they are as they go: when they start, about every 30 seconds, and how they end. A job that crashes is reported
+as failed, not left looking busy. The progress log is `runtime/lib/progress.mjs`, and the follower is
+`runtime/lib/watch.mjs`.
+
+The skills share `.teststudio/` with the `ts` command-line tool, so a repo can use either one, or both.
+
+## Install
+
+```bash
+claude plugin marketplace add <path to this folder, or its git URL>
+claude plugin install test-studio@test-studio
+```
+
+In a session, use `/plugin marketplace add …` and then `/plugin install test-studio@test-studio`. New sessions
+pick the skills up. To try the plugin without installing it, run `claude --plugin-dir ./plugins/test-studio`.
+
+## Layout
+
+- `.claude-plugin/marketplace.json`: this folder is a marketplace with one plugin.
+- `plugins/test-studio/.claude-plugin/plugin.json`: the plugin.
+- `plugins/test-studio/skills/`: the three skills.
+- `plugins/test-studio/runtime/`: shared by the skills. It holds Test Studio's browser scripts, the shared code and
+  the npm packages.
+
+## Updating
+
+The browser scripts, the report template and the exported rule and criteria files are copies from the TestStudioCLI
+repo. Update them from there:
+
+```bash
+node .claude/sync-plugin.mjs --plugin=<path to this folder>
+```
+
+Then raise `version` in `plugins/test-studio/.claude-plugin/plugin.json`: installed copies only update when it
+changes. Check the result:
+
+```bash
+claude plugin validate plugins/test-studio
+```

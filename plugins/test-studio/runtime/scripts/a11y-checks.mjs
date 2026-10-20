@@ -1,0 +1,662 @@
+// The checks scripts/a11y-scan.mjs runs on each page and UI state. Functions passed to page.evaluate run in the page,
+// so they use only what INIT_SCRIPT puts on window.__ts, never variables from this module. Rule ids ("ts-…") must
+// match CustomRules.All in TestStudio.Core, which holds their text and WCAG tags. Ported from the desktop
+// TestStudio's AccessibilityScanner.cs and KeyboardChecks.cs, which drove the same JavaScript through MCP.
+
+export const MAX_TABS = 150;
+// Tabs that may leave focus on one element before it counts as stuck there: more than a date and time field has parts.
+const MAX_SAME_STOP = 10;
+const BACKWARD_JUMP_PX = 150;
+const MAX_ORDER_REVIEWS_PER_PAGE = 3;
+
+// Runs in every document before its own scripts: helpers for the checks, and a record of live-region changes (what
+// a screen reader would announce) since the scan last read it.
+export const INIT_SCRIPT = `(() => {
+  const look = e => { const s = getComputedStyle(e); return [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow, s.borderTopColor, s.borderBottomColor,
+    s.borderTopWidth, s.borderBottomWidth, s.backgroundColor, s.color, s.textDecorationLine].join('|'); };
+  // An id a framework made for this render (Blazor's id_<guid>, a component library's SP3-hCloswqqaU) names the element
+  // only until the next render, so the path goes by position instead and stays the same from one state and scan to the
+  // next. Generated: a GUID, or a part (between - _ : .) of 6 or more characters that isn't words written the way people
+  // write them (projectName, ProjectName, HTMLParser, row12). Taking a written id for generated only costs readability.
+  // Random ids can read as words (uMqwRKSfMU), so the scan also learns their shape by loading a page twice:
+  // window.__tsShapes holds [prefix, length of the random part] for each id that changed ("SP3-", 10), which may carry a
+  // fixed suffix after - or _ (SP3-3o-mnZYVX0-dialog-description).
+  const generated = id => /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(id)
+    || (window.__tsShapes || []).some(([prefix, n]) => id.startsWith(prefix) && id.length >= prefix.length + n && /^([-_]|$)/.test(id.slice(prefix.length + n)))
+    || id.split(/[-_:. ]/).some(p => p.length >= 6 && !/^(?:[a-z]+|[A-Z][a-z]+|[A-Z]{2,}(?![a-z]))+\\d*$/.test(p));
+  // In a table row, grid row or listbox option the path goes by position too, never by a record's id, and names the
+  // row's step (tr, or [role=row] or [role=option] on another element), so the scan can tell the same cell on every
+  // row is one issue (ScanAssembler.IssueKey).
+  const ROW = 'tr, [role=row], [role=option]';
+  // With useIds false the path never stops at an id: where an element is, for comparing ids between two loads.
+  // With renderedOnly it counts only siblings that are drawn in the page's flow: not a working selector (nth-of-type
+  // counts the rest too) but the same element's same key when closed dialogs pile up before it, or one is open there.
+  const rendered = n => (n.getClientRects().length > 0 || getComputedStyle(n).display === 'contents')
+    && !n.matches('dialog, [role=dialog], [role=alertdialog], :has(> dialog, > [role=dialog], > [role=alertdialog])')
+    && !/fixed|absolute/.test(getComputedStyle(n).position);
+  const cssPath = (e, useIds = true, renderedOnly = false) => {
+    const unique = n => useIds && n.id && !generated(n.id) && !n.closest(ROW) && document.querySelectorAll('#' + CSS.escape(n.id)).length === 1;
+    const parts = [];
+    for (let n = e; n && n.nodeType === 1 && n !== document.documentElement; n = n.parentElement) {
+      if (unique(n)) { parts.unshift('#' + CSS.escape(n.id)); break; }
+      let i = 1; for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === n.tagName && (!renderedOnly || rendered(s))) i++;
+      const row = n.tagName !== 'TR' && n.matches('[role=row], [role=option]') ? '[role=' + n.getAttribute('role') + ']' : '';
+      parts.unshift(n.tagName.toLowerCase() + row + ':nth-of-type(' + i + ')');
+    }
+    return parts.join(' > ');
+  };
+  // Markup as the scan keeps it: without the scan's own tags, Blazor's render markers (_bl_12) or attributes naming a
+  // generated id, all of which change from one render to the next, so the same element reads the same in every state.
+  const plain = s => s.replace(/ (data-ts-[a-z]+|_bl_\\d+)="[^"]*"/g, '')
+    .replace(/ (id|for|aria-(?:labelledby|describedby|controls|owns|activedescendant|flowto)|data-[\\w-]+)="([^"]*)"/g, (m, a, v) => v.split(/\\s+/).some(generated) ? '' : m)
+    .replace(/\\s+/g, ' ');
+  const html = e => plain(e.outerHTML).slice(0, 300);
+  // checkVisibility() also catches what a box test misses: the content of a closed <details>, which keeps its layout
+  // boxes but isn't rendered (content-visibility: hidden).
+  const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && (!e.checkVisibility || e.checkVisibility()); };
+  // Visually hidden on purpose (the "sr-only" pattern): text for screen readers, never meant to be seen.
+  const srOnly = (e, s) => { const r = e.getBoundingClientRect(); return r.width <= 1 || r.height <= 1 || /rect\\(0/.test(s.clip) || /inset\\(50%/.test(s.clipPath); };
+  const FOCUSABLE = 'a[href], button, input:not([type=hidden]), select, textarea, summary, iframe, [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable=true]';
+  window.__ts = { look, cssPath, generated, ROW, plain, html, visible, srOnly, FOCUSABLE };
+
+  window.__tsLive = [];
+  const regionOf = n => { const e = n.nodeType === 1 ? n : n.parentElement; return e && e.closest('[aria-live]:not([aria-live="off"]), [role=status], [role=alert], [role=log], output'); };
+  const watch = () => new MutationObserver(ms => {
+    for (const m of ms) {
+      const region = regionOf(m.target); if (!region) continue;
+      const text = (region.innerText || region.textContent || '').replace(/\\s+/g, ' ').trim(); if (!text) continue;
+      const politeness = region.getAttribute('aria-live') || (region.getAttribute('role') === 'alert' ? 'assertive' : 'polite');
+      const last = window.__tsLive[window.__tsLive.length - 1];
+      if (!last || last.text !== text) window.__tsLive.push({ text: text.slice(0, 300), politeness });
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  if (document.documentElement) watch(); else document.addEventListener('DOMContentLoaded', watch);
+})();`;
+
+/** Live-region text since the last read, cleared as it's read. */
+export const readLive = page => page.evaluate(() => { const l = window.__tsLive || []; window.__tsLive = []; return l; }).catch(() => []);
+
+/** axe-core on the whole document: violations, incomplete (needs review) and the rules that passed. */
+export async function runAxe(page, tags) {
+  return page.evaluate(async tags => {
+    if (!window.axe) return { missing: true };
+    const r = await axe.run(document, { runOnly: { type: 'tag', values: tags }, resultTypes: ['violations', 'incomplete'], elementRef: true });
+    // Shadow DOM hops are " >>> ", iframe hops " | ". The selector of an element in a row, or through a generated id,
+    // is written as the app's own checks write it (cssPath), when the element is in this document.
+    const { cssPath, generated, ROW } = window.__ts;
+    const target = n => {
+      const t = n.target.map(p => Array.isArray(p) ? p.join(' >>> ') : p).join(' | '), e = n.element;
+      const ids = (t.match(/#(?:\\.|[\w-])+/g) || []).map(x => x.slice(1).replace(/\\/g, ''));
+      return e && e.getRootNode() === document && (ids.some(generated) || e.closest(ROW)) ? cssPath(e) : t;
+    };
+    const rule = (x, review) => ({ id: x.id, review, impact: x.impact, help: x.help, description: x.description, helpUrl: x.helpUrl, tags: x.tags,
+      nodes: x.nodes.slice(0, 100).map(n => ({ target: target(n), html: window.__ts.plain(n.html).slice(0, 600), impact: n.impact,
+        summary: n.failureSummary || [...n.any, ...n.all, ...n.none].map(c => c.message).join('\n') })) });
+    return { version: axe.version, missing: false,
+      results: [...r.violations.map(x => rule(x, false)), ...r.incomplete.map(x => rule(x, true))],
+      passes: r.passes.map(p => ({ id: p.id, tags: p.tags })) };
+  }, tags);
+}
+
+/**
+ * The Accessibility Test Framework's clickable-area checks, for the web: targets under 44 px (axe checks WCAG's 24),
+ * elements that look clickable but aren't controls, and links with one name and different destinations.
+ */
+export async function runScannerChecks(page) {
+  return page.evaluate(() => {
+    const { cssPath, html, visible, srOnly } = window.__ts;
+    const results = [];
+    const add = (id, review, nodes) => { if (nodes.length) results.push({ id, review, nodes: nodes.slice(0, 50) }); };
+    const CONTROL = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=radio], ' +
+      '[role=switch], [role=tab], [role=menuitem], [role=option], [role=combobox], [role=slider]';
+
+    const small = [];
+    for (const e of document.querySelectorAll(CONTROL)) {
+      if (!visible(e) || e.closest('[aria-hidden="true"], [inert]')) continue;
+      // A label enlarges a checkbox's target; a link inside a sentence is exempt (WCAG 2.5.8's inline exception).
+      if (e.labels && e.labels.length) continue;
+      if (e.tagName === 'A' && getComputedStyle(e).display === 'inline' && [...(e.parentElement?.childNodes || [])].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+      const r = e.getBoundingClientRect();
+      if ((r.width < 44 || r.height < 44) && r.width >= 24 && r.height >= 24)
+        small.push({ target: cssPath(e), html: html(e), summary: `The target is ${Math.round(r.width)} by ${Math.round(r.height)} px; 44 by 44 px is recommended for touch.` });
+    }
+    add('ts-target-size-advisory', false, small);
+
+    const fake = [];
+    for (const e of document.body.querySelectorAll('*')) {
+      if (e.matches(CONTROL + ', label, option, [role], [tabindex], html, body') || e.closest(CONTROL + ', label, [aria-hidden="true"]')) continue;
+      const pointer = getComputedStyle(e).cursor === 'pointer' && getComputedStyle(e.parentElement).cursor !== 'pointer';
+      if (!(pointer || e.hasAttribute('onclick')) || !visible(e) || e.querySelector(CONTROL)) continue;
+      fake.push({ target: cssPath(e), html: html(e), summary: (pointer ? 'It shows a pointer cursor' : 'It has a click handler') +
+        ' but is a plain <' + e.tagName.toLowerCase() + '> with no role or tabindex. Use a <button> or <a href>, or add the role, tabindex="0" and key handling.' });
+    }
+    add('ts-clickable-no-role', false, fake);
+
+    const byName = new Map();
+    for (const a of document.querySelectorAll('a[href]')) {
+      if (!visible(a)) continue;
+      const name = (a.getAttribute('aria-label') || a.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (!name) continue;
+      (byName.get(name) || byName.set(name, []).get(name)).push(a);
+    }
+    const dup = [];
+    for (const [name, links] of byName) {
+      if (new Set(links.map(a => a.href.split('#')[0])).size < 2) continue;
+      for (const a of links) dup.push({ target: cssPath(a), html: html(a), summary: `${links.length} links are named "${name}" but go to ${new Set(links.map(l => l.href.split('#')[0])).size} different places.` });
+    }
+    // Menu and disclosure buttons with one name that open different things (a header's "System" menu and an account menu
+    // whose hidden text was copied from it). What each opens: aria-controls, or a library's own toggle attribute.
+    const toggles = new Map();
+    for (const b of document.querySelectorAll('button, [role=button]')) {
+      if (!visible(b) || !b.matches('[aria-expanded], [aria-haspopup]:not([aria-haspopup=false])')) continue;
+      const by = (b.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => document.getElementById(id)?.innerText || '').join(' ');
+      const name = (b.getAttribute('aria-label') || by || b.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (!name) continue;
+      (toggles.get(name) || toggles.set(name, []).get(name)).push(b);
+    }
+    const opens = b => b.getAttribute('aria-controls') || [...b.attributes].find(a => /^data-.*toggle/.test(a.name) && a.value)?.value || b;
+    for (const [name, list] of toggles) {
+      const targets = new Set(list.map(opens));
+      if (targets.size < 2) continue;
+      for (const b of list) dup.push({ target: cssPath(b), html: html(b), summary: `${list.length} buttons are named "${name}" but open ${targets.size} different menus or panels.` });
+    }
+    add('ts-duplicate-name', true, dup);
+
+    // Fields a sighted user sees no label for: named only by aria-label, title or a placeholder (a field named by nothing
+    // is axe's "label" rule). A button just after the field (a search box and its Search button) may serve as its
+    // label (WCAG technique G167), so those are for a person to judge.
+    const shown = n => visible(n) && !srOnly(n, getComputedStyle(n)) && !!(n.innerText || '').trim();
+    const unlabelled = [], judge = [];
+    for (const e of document.querySelectorAll('input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]), select, textarea, ' +
+      '[role=textbox], [role=searchbox], [role=combobox], [role=spinbutton], [role=slider]')) {
+      if (!visible(e) || e.disabled || e.closest('[aria-hidden="true"], [inert]')) continue;
+      if ([...(e.labels || [])].some(shown)) continue;
+      const labelledBy = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => id && document.getElementById(id)).filter(Boolean);
+      if (labelledBy.some(shown)) continue;
+      const by = labelledBy.length ? 'aria-labelledby, pointing at hidden text' : ['aria-label', 'title', 'placeholder'].find(a => (e.getAttribute(a) || '').trim());
+      if (!by) continue;
+      const name = (labelledBy.length ? labelledBy.map(l => l.textContent).join(' ') : e.getAttribute(by)).replace(/\s+/g, ' ').trim();
+      if (!name) continue;
+      const box = e.parentElement?.parentElement || e.parentElement;
+      const button = [...box.querySelectorAll('button, input[type=submit], input[type=button], [role=button]')]
+        .find(b => visible(b) && (e.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+      const summary = by === 'placeholder'
+        ? `Its only label is the placeholder "${name}", which disappears once something is typed.`
+        : `It is named "${name}" (${by}), but no label is shown.`;
+      (button ? judge : unlabelled).push({ target: cssPath(e), html: html(e),
+        summary: button ? `${summary} The button "${(button.innerText || button.value || button.getAttribute('aria-label') || '').trim()}" after it may serve as its label; check that its purpose is clear without one.` : summary });
+    }
+    add('ts-visible-label', false, unlabelled);
+    add('ts-visible-label', true, judge);
+
+    // Landmarks a screen reader lists by kind and name: two navigations need names that tell them apart.
+    const KINDS = { navigation: 'navigation', complementary: 'complementary', search: 'search', region: 'region' };
+    const kindOf = e => KINDS[e.getAttribute('role')] || ({ NAV: 'navigation', ASIDE: 'complementary', SEARCH: 'search' })[e.tagName]
+      || (e.tagName === 'SECTION' && (e.getAttribute('aria-label') || '').trim() || e.tagName === 'SECTION' && e.hasAttribute('aria-labelledby') ? 'region' : '');
+    const landmarkName = e => ((e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => (id && document.getElementById(id)?.textContent) || '').join(' ').trim()
+      || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    const byKind = new Map();
+    for (const e of document.querySelectorAll('nav, aside, search, section[aria-label], section[aria-labelledby], [role=navigation], [role=complementary], [role=search], [role=region]')) {
+      if (!visible(e) || e.closest('[aria-hidden="true"], [inert]')) continue;
+      // An <aside> inside an article or section is no landmark.
+      if (e.tagName === 'ASIDE' && !e.hasAttribute('role') && e.parentElement?.closest('article, section, aside, nav')) continue;
+      const kind = kindOf(e);
+      if (kind) (byKind.get(kind) || byKind.set(kind, []).get(kind)).push(e);
+    }
+    const landmarks = [];
+    for (const [kind, list] of byKind) {
+      if (list.length < 2) continue;
+      const names = list.map(landmarkName);
+      list.forEach((e, i) => {
+        const same = names[i] && names.filter(n => n.toLowerCase() === names[i].toLowerCase()).length;
+        if (names[i] && same < 2) return;
+        landmarks.push({ target: cssPath(e), html: html(e).slice(0, 200), summary: names[i]
+          ? `${same} of the page's ${list.length} ${kind} landmarks are named "${names[i]}".`
+          : `One of the page's ${list.length} ${kind} landmarks has ${e.hasAttribute('aria-label') ? 'an empty name (aria-label="")' : 'no name'}.` });
+      });
+    }
+    add('ts-landmark-name', false, landmarks);
+    return results;
+  });
+}
+
+/**
+ * The UI check's look at text, in document coordinates so it can be boxed on a full-page screenshot: text cut off by
+ * a box that hides overflow (or ends in an ellipsis), text drawn over other text, and lines over 100 characters.
+ */
+export async function textCheck(page, { lineLength = false } = {}) {
+  return page.evaluate(lineLength => {
+    const { cssPath, html, visible, srOnly } = window.__ts;
+    const out = { clipped: [], overlap: [], long: [] };
+    const doc = r => ({ x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height });
+    const textRect = e => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); };
+    // Kept where it's never drawn until focused, like a skip link at top: -96px: above or left of the page, or fixed
+    // outside the viewport. Its text overlaps nothing (scrolled content passes the same viewport spot).
+    const offScreen = e => {
+      const r = e.getBoundingClientRect();
+      if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return true;
+      if (r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth) return false;
+      for (let n = e; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') return true;
+      return false;
+    };
+    const els = [];
+    for (const e of document.body.querySelectorAll('*')) {
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|svg|SVG|OPTION)$/.test(e.tagName)) continue;
+      if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+      // Inert content is the page behind an open modal dialog: the dialog is drawn over it on purpose.
+      if (!visible(e) || e.closest('[aria-hidden="true"], [inert]')) continue;
+      if (srOnly(e, getComputedStyle(e))) continue;
+      if (offScreen(e)) continue;
+      els.push(e);
+      if (els.length >= 800) break;
+    }
+    const seen = new Set();
+    for (const e of els) {
+      const t = textRect(e);
+      for (let n = e, i = 0; n && n !== document.body && i < 4; n = n.parentElement, i++) {
+        const s = getComputedStyle(n);
+        const hides = /hidden|clip/.test(s.overflowX) || /hidden|clip/.test(s.overflowY);
+        if (!hides && s.textOverflow !== 'ellipsis') continue;
+        const c = n.getBoundingClientRect();
+        if (c.width < 2 || c.height < 2) break;
+        const ellipsis = s.textOverflow === 'ellipsis' && n.scrollWidth > n.clientWidth + 1;
+        const cut = hides && (t.right > c.right + 2 || t.bottom > c.bottom + 2 || t.left < c.left - 2);
+        if ((ellipsis || cut) && !seen.has(n)) {
+          seen.add(n);
+          out.clipped.push({ target: cssPath(n), html: html(n), rect: doc(c),
+            summary: ellipsis ? 'The text ends in an ellipsis: "' + (n.innerText || '').trim().slice(0, 80) + '"' : 'The text runs past the edge of a box that hides overflow, so part of it is cut off.' });
+        }
+        break;
+      }
+    }
+    // Each line of each element's own text, compared line by line: a wrapped inline element's bounding box spans
+    // its neighbours, so whole-element boxes would report text that only sits beside other text.
+    const lines = [];
+    els.forEach((e, owner) => {
+      for (const t of e.childNodes) {
+        if (t.nodeType !== 3 || !t.textContent.trim()) continue;
+        const range = document.createRange(); range.selectNodeContents(t);
+        for (const r of [...range.getClientRects()].slice(0, 20)) if (r.width * r.height > 20) lines.push({ owner, r });
+      }
+    });
+    lines.sort((a, b) => a.r.top - b.r.top);
+    const reported = new Set();
+    for (let i = 0; i < lines.length && out.overlap.length < 30; i++) {
+      const a = lines[i];
+      for (let j = i + 1; j < lines.length && lines[j].r.top < a.r.bottom; j++) {
+        const b = lines[j];
+        if (a.owner === b.owner || reported.has(b.owner)) continue;
+        const ea = els[a.owner], eb = els[b.owner];
+        if (ea.contains(eb) || eb.contains(ea)) continue;
+        const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (w <= 0 || h <= 0 || w * h < 0.25 * Math.min(a.r.width * a.r.height, b.r.width * b.r.height)) continue;
+        reported.add(b.owner);
+        out.overlap.push({ target: cssPath(eb), html: html(eb), rect: doc(b.r),
+          summary: 'Its text overlaps the text of ' + cssPath(ea) + ': "' + (ea.innerText || '').trim().slice(0, 50) + '"' });
+      }
+    }
+    if (lineLength) {
+      for (const e of document.querySelectorAll('p, li, dd, blockquote, td')) {
+        const text = (e.innerText || '').trim();
+        if (text.length < 200 || !visible(e)) continue;
+        const range = document.createRange(); range.selectNodeContents(e);
+        const lines = new Set([...range.getClientRects()].map(r => Math.round(r.top))).size;
+        const perLine = text.length / Math.max(1, lines);
+        if (lines >= 2 && perLine > 100) out.long.push({ target: cssPath(e), html: html(e), rect: doc(e.getBoundingClientRect()), summary: `Lines average ${Math.round(perLine)} characters.` });
+        if (out.long.length >= 10) break;
+      }
+    }
+    return out;
+  }, lineLength);
+}
+
+/** At the current width, whether the page scrolls sideways, and the outermost elements sticking out past the edge. */
+export async function reflowCheck(page) {
+  return page.evaluate(() => {
+    const { cssPath, html, visible } = window.__ts;
+    const width = document.documentElement.clientWidth, overflow = document.documentElement.scrollWidth - width;
+    if (overflow <= 1) return [];
+    const scrolls = e => { for (let n = e.parentElement; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowX) && n !== document.documentElement && n !== document.body) return true; return false; };
+    const wide = [];
+    for (const e of document.body.querySelectorAll('*')) {
+      if (!visible(e) || scrolls(e)) continue;
+      const r = e.getBoundingClientRect();
+      if (r.right <= width + 1) continue;
+      const p = e.parentElement, pr = p && p.getBoundingClientRect();
+      if (p && p !== document.body && pr.right > width + 1) continue; // its parent sticks out too: report the parent
+      // Tables, maps, diagrams and code are allowed to scroll in two directions.
+      const exempt = /^(TABLE|PRE|CODE|CANVAS|VIDEO|IMG|svg)$/.test(e.tagName);
+      wide.push({ target: cssPath(e), html: html(e), rect: { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height },
+        summary: `At ${width} px the page scrolls sideways by ${overflow} px; this element ends at ${Math.round(r.right)} px.` + (exempt ? ' (Tables, maps and code may scroll; check whether this one must.)' : '') });
+      if (wide.length >= 5) break;
+    }
+    return wide.length ? wide : [{ target: 'html', html: '<html>', rect: { x: 0, y: 0, w: width, h: 10 }, summary: `At ${width} px the page scrolls sideways by ${overflow} px.` }];
+  });
+}
+
+/** Boxes and numbers the given items (document coordinates) on the page, for a full-page screenshot; returns a cleanup. */
+export async function drawOverlay(page, items) {
+  await page.evaluate(items => {
+    const layer = document.createElement('div');
+    layer.id = '__ts_overlay';
+    Object.assign(layer.style, { position: 'absolute', left: '0', top: '0', width: '0', height: '0', zIndex: '2147483647', pointerEvents: 'none' });
+    for (const it of items) {
+      const box = document.createElement('div');
+      Object.assign(box.style, { position: 'absolute', left: (it.rect.x - 3) + 'px', top: (it.rect.y - 3) + 'px', width: (it.rect.w + 6) + 'px', height: (it.rect.h + 6) + 'px',
+        border: '3px solid #c0162c', borderRadius: '3px', boxSizing: 'border-box' });
+      const tag = document.createElement('div');
+      tag.textContent = String(it.n);
+      Object.assign(tag.style, { position: 'absolute', left: '-3px', top: '-22px', background: '#c0162c', color: '#fff', font: 'bold 12px/18px sans-serif', padding: '0 5px', borderRadius: '3px' });
+      box.appendChild(tag);
+      layer.appendChild(box);
+    }
+    document.body.appendChild(layer);
+  }, items);
+  return () => page.evaluate(() => document.getElementById('__ts_overlay')?.remove()).catch(() => { });
+}
+
+/** Element rectangles (document coordinates) for axe selectors, for the overlay; null for ones not found or in frames. */
+export async function rectsFor(page, targets) {
+  return page.evaluate(targets => targets.map(sel => {
+    if (sel.includes(' | ')) return null;
+    let root = document, el = null;
+    for (const part of sel.split(' >>> ')) { try { el = root.querySelector(part); } catch { return null; } if (!el) return null; root = el.shadowRoot || el; }
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height } : null;
+  }), targets);
+}
+
+/**
+ * Scrolls the element to the middle of the viewport and draws a box around it; returns the clip to photograph (the
+ * element with some of the page around it), or null if it isn't visible.
+ */
+export async function highlight(page, target) {
+  return page.evaluate(sel => {
+    document.getElementById('__ts_hl')?.remove();
+    if (sel.includes(' | ')) return null; // inside an iframe
+    let root = document, el = null;
+    for (const part of sel.split(' >>> ')) { try { el = root.querySelector(part); } catch { return null; } if (!el) return null; root = el.shadowRoot || el; }
+    if (el === document.documentElement || el === document.body || el === document.head || el.closest('head')) return null;
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return null;
+    const box = document.createElement('div');
+    box.id = '__ts_hl';
+    Object.assign(box.style, { position: 'fixed', left: (r.left - 4) + 'px', top: (r.top - 4) + 'px', width: (r.width + 8) + 'px', height: (r.height + 8) + 'px',
+      border: '3px solid #c0162c', borderRadius: '4px', boxShadow: '0 0 0 9999px rgba(0,0,0,.12)', zIndex: '2147483647', pointerEvents: 'none' });
+    document.documentElement.appendChild(box);
+    const pad = 96, left = Math.max(0, r.left - pad), top = Math.max(0, r.top - pad);
+    return { x: left, y: top, width: Math.min(innerWidth, Math.max(r.right + pad, left + 480)) - left, height: Math.min(innerHeight, Math.max(r.bottom + pad, top + 270)) - top };
+  }, target);
+}
+
+export const clearHighlight = page => page.evaluate(() => document.getElementById('__ts_hl')?.remove()).catch(() => { });
+
+/**
+ * Tags the page's controls and records how each looks unfocused, presses Tab until focus comes back to a stop it has
+ * seen (or MAX_TABS), then tries the skip link. Coming back without having gone round the page is a trap. Leaves focus wherever it ends up. onStop is called after each Tab that
+ * landed on an element (for the screen reader's Tab order).
+ */
+export async function tabWalk(page, onStop) {
+  const elements = await page.evaluate(() => {
+    const { look, cssPath, html, visible, FOCUSABLE } = window.__ts;
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    // Tab resumes from the last click or focus (the sequential focus navigation starting point); move it to the top.
+    const start = document.createElement('span'); start.tabIndex = -1; document.body.prepend(start); start.focus(); start.blur(); start.remove();
+    const sel = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex], [role=button], [role=link], [role=tab], ' +
+      '[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=checkbox], [role=radio], [role=switch], [role=combobox], [role=slider], [role=option], [onclick]';
+    const composite = ['tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'treeitem', 'gridcell', 'radio'];
+    const out = []; let k = 0;
+    window.__tsBase = {};
+    // An open modal <dialog> makes the rest of the page inert: only its own controls can be reached.
+    const modal = document.querySelector('dialog:modal');
+    for (const e of document.querySelectorAll(sel)) {
+      if (e.closest('[aria-hidden="true"], [inert]') || e.disabled || !visible(e) || (modal && !modal.contains(e))) continue;
+      e.setAttribute('data-ts-k', String(k));
+      const radio = e.tagName === 'INPUT' && e.type === 'radio';
+      const mustReach = e.getAttribute('tabindex') !== '-1' && !composite.includes(e.getAttribute('role') || '') && !e.querySelector(FOCUSABLE);
+      window.__tsBase[k] = look(e) + '#' + (e.parentElement ? look(e.parentElement) : '');
+      // Tab stops in the browser's own order (tabIndex 0 or more): what a walk that went round the page reached.
+      out.push({ k: k++, sel: cssPath(e), html: html(e), group: radio && e.name ? 'radio:' + e.name : '', mustReach, tabbable: e.tabIndex >= 0 });
+    }
+    return out;
+  });
+  const read = () => {
+    const e = document.activeElement;
+    if (!e || e === document.body || e === document.documentElement) return { body: true };
+    if (e.tagName === 'IFRAME') return { frame: true };
+    [e, e.parentElement].forEach(n => n && n.getAnimations && n.getAnimations().forEach(a => { try { a.finish(); } catch { } }));
+    const r = e.getBoundingClientRect();
+    const k = e.hasAttribute('data-ts-k') ? +e.getAttribute('data-ts-k') : -1;
+    const now = window.__ts.look(e) + '#' + (e.parentElement ? window.__ts.look(e.parentElement) : '');
+    return { k, sel: window.__ts.cssPath(e), html: window.__ts.html(e), top: r.top + scrollY,
+      visible: k < 0 || now !== window.__tsBase[k], dialog: !!e.closest('dialog, [role=dialog], [role=alertdialog]') };
+  };
+  // A stop is known by the tag put on it above, not its selector, which changes when the page changes around it (a
+  // control removed when it loses focus gives its selector to the next).
+  const id = s => s.k >= 0 ? 'k' + s.k : s.sel;
+  const reachedAll = () => {
+    const reached = new Set(stops.map(s => s.k));
+    const groups = new Set(elements.filter(e => reached.has(e.k) && e.group).map(e => e.group));
+    return elements.every(e => !e.tabbable || reached.has(e.k) || (e.group && groups.has(e.group)));
+  };
+  const stops = []; let complete = false, trapped = null, bodies = 0, frames = 0, wrapped = false, same = 0;
+  for (let i = 0; i < MAX_TABS; i++) {
+    await page.keyboard.press('Tab');
+    const s = await page.evaluate(read);
+    if (s.body) { wrapped = true; if (++bodies > 2) { complete = true; break; } continue; } // past the last stop; the next Tab starts over
+    if (s.frame) { if (++frames > 30) break; continue; }
+    s.wrapped = wrapped; wrapped = false;
+    // Tab moving through one element's own parts (a date or time field's month, day and year) leaves it focused; a
+    // Tab key handler that keeps focus where it is never lets go.
+    if (!s.wrapped && stops.length && id(stops.at(-1)) === id(s)) {
+      if (++same >= MAX_SAME_STOP) { trapped = { stop: s, size: 1, presses: same }; break; }
+      continue;
+    }
+    same = 0;
+    const seen = stops.findIndex(x => id(x) === id(s));
+    if (seen >= 0) {
+      // Back at a stop already seen. Having gone past the page's last stop, or through every Tab stop on the page (a
+      // browser can wrap round without leaving the page), it has been round the whole page.
+      if (bodies > 0 || reachedAll()) { complete = true; break; }
+      // A modal dialog keeps focus inside it on purpose; the dialog check tests that Escape or a button closes it.
+      if (stops.slice(seen).every(x => x.dialog)) break;
+      trapped = { stop: s, size: stops.length - seen };
+      break;
+    }
+    stops.push(s);
+    if (onStop) await onStop(s);
+  }
+  if (stops.length === 0 && bodies > 0) complete = true;
+  const skip = await page.evaluate(() => {
+    const a = [...document.querySelectorAll('a[href^="#"]')].find(a => a.getAttribute('href').length > 1 && /skip|jump to|main content/i.test(a.textContent));
+    if (!a) return null;
+    const href = a.getAttribute('href'), id = decodeURIComponent(href.slice(1));
+    a.setAttribute('data-ts-skip', '1');
+    return { sel: window.__ts.cssPath(a), html: window.__ts.html(a), href, base: document.baseURI, targetExists: !!(document.getElementById(id) || document.getElementsByName(id)[0]) };
+  });
+  if (skip && skip.targetExists) {
+    const before = page.url().split('#')[0];
+    await page.locator('[data-ts-skip]').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    const probe = id => {
+      const t = document.getElementById(id) || document.getElementsByName(id)[0], e = document.activeElement;
+      return { url: location.href, moved: !!t && !!e && e !== document.body && (t.contains(e) || !!(t.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)) };
+    };
+    const id = decodeURIComponent(skip.href.slice(1));
+    let after;
+    try { after = await page.evaluate(probe, id); }
+    catch { await page.waitForLoadState(); after = await page.evaluate(probe, id); } // the link loaded another page mid-read
+    skip.moved = after.moved;
+    // With a <base href> elsewhere, "#main" is another page's fragment, and a client router goes there.
+    if (after.url.split('#')[0] !== before) { skip.opened = after.url; skip.moved = false; }
+  } else if (skip) skip.moved = false;
+  await page.evaluate(() => document.querySelectorAll('[data-ts-k], [data-ts-skip]').forEach(e => { e.removeAttribute('data-ts-k'); e.removeAttribute('data-ts-skip'); })).catch(() => { });
+  return { elements, stops, complete, trapped, skip };
+}
+
+/** A Tab walk's findings, as results in axe's shape (ts-* ids). */
+export function analyzeWalk(walk) {
+  const f = [];
+  const add = (id, s, summary, review = false) => f.push({ id, review, target: s.sel, html: s.html, summary });
+  const trap = walk.trapped;
+  if (trap)
+    add('ts-keyboard-trap', trap.stop, trap.size === 1
+      ? `Focus stayed on this element after Tab was pressed ${trap.presses + 1} times, so the rest of the page can't be reached.`
+      : `Pressing Tab kept moving focus round ${trap.size} elements, starting with this one, without reaching the rest of the page.`);
+  // Unreached controls count only when the walk saw every stop.
+  if (walk.complete && !walk.trapped) {
+    const reached = new Set(walk.stops.map(s => s.k));
+    const groups = new Set(walk.elements.filter(e => reached.has(e.k) && e.group).map(e => e.group));
+    for (const e of walk.elements.filter(e => e.mustReach && !reached.has(e.k) && !(e.group && groups.has(e.group))))
+      add('ts-keyboard-reachable', e, 'Tab never reached this element. Use a native button or link, or add tabindex="0" and handle Enter and Space.');
+  }
+  const unseen = new Set();
+  for (const s of walk.stops.filter(s => !s.visible)) {
+    if (unseen.has(s.sel)) continue;
+    unseen.add(s.sel);
+    add('ts-focus-visible', s, 'With keyboard focus this element looked the same as without it. Don\'t remove the outline (outline: none) without another visible style for :focus-visible.');
+  }
+  let jumps = 0;
+  for (let i = 1; i < walk.stops.length && jumps < MAX_ORDER_REVIEWS_PER_PAGE; i++) {
+    const prev = walk.stops[i - 1], cur = walk.stops[i];
+    if (prev.dialog || cur.dialog || cur.wrapped || cur.top >= prev.top - BACKWARD_JUMP_PX) continue;
+    jumps++;
+    add('ts-focus-order', cur, `Tab moved focus up ${Math.round(prev.top - cur.top)} px, from ${prev.sel} to this element. Check that this order matches how the page reads.`, true);
+  }
+  const skip = walk.skip;
+  if (skip && (!skip.targetExists || !skip.moved))
+    add('ts-skip-link', skip, skip.opened
+      ? `Following the link to ${skip.href} opened ${skip.opened} instead of moving on this page: "#…" resolves against the page's base URL (${skip.base}), and a client router such as Blazor's then navigates there. ` +
+        'Stop the navigation and move focus to the target in code (tabindex="-1" on it, then focus()).'
+      : skip.targetExists
+        ? `After following the link to ${skip.href}, the next Tab didn't land in or after its target. Make the target focusable (tabindex="-1") or check nothing moves focus back.`
+        : `The link points to ${skip.href}, but the page has no element with that id.`);
+  return f;
+}
+
+/**
+ * Finds the dialog now open (null when there is none), checks focus moved into it, Tabs through a modal one to see
+ * focus stay inside, then presses Escape. The page is left changed (the dialog closed, if it could).
+ */
+export async function dialogCheck(page) {
+  const d = await page.evaluate(() => {
+    const { cssPath, html, visible, FOCUSABLE } = window.__ts;
+    const dlg = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].filter(visible).pop();
+    if (!dlg) return null;
+    dlg.setAttribute('data-ts-dlg', '1');
+    const modal = dlg.getAttribute('aria-modal') === 'true' || dlg.matches(':modal');
+    const name = (dlg.getAttribute('aria-label') || (dlg.getAttribute('aria-labelledby') && document.getElementById(dlg.getAttribute('aria-labelledby'))?.innerText) || '').trim();
+    return { sel: cssPath(dlg), html: html(dlg), name, modal, focusInside: dlg.contains(document.activeElement), hasFocusable: !!dlg.querySelector(FOCUSABLE) };
+  });
+  if (!d) return null;
+  d.escapedTo = null;
+  if (d.modal && d.hasFocusable) {
+    for (let i = 0; i < 15 && !d.escapedTo; i++) {
+      await page.keyboard.press('Tab');
+      d.escapedTo = await page.evaluate(() => {
+        const e = document.activeElement, dlg = document.querySelector('[data-ts-dlg]');
+        return !dlg || !e || e === document.body || e === document.documentElement || dlg.contains(e) ? null : window.__ts.cssPath(e);
+      });
+    }
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => {
+    const dlg = document.querySelector('[data-ts-dlg]'), e = document.activeElement;
+    const r = dlg && dlg.isConnected ? dlg.getBoundingClientRect() : null;
+    const open = !!r && r.width > 0 && r.height > 0 && getComputedStyle(dlg).visibility !== 'hidden' && !(dlg.tagName === 'DIALOG' && !dlg.open);
+    dlg?.removeAttribute('data-ts-dlg');
+    return { open, lost: !e || e === document.body || e === document.documentElement || (!!dlg && dlg.contains(e)) };
+  });
+  d.closed = !after.open;
+  d.focusLost = d.closed && after.lost;
+  return d;
+}
+
+export function analyzeDialog(d) {
+  const f = [];
+  const add = (id, summary) => f.push({ id, review: false, target: d.sel, html: d.html, summary });
+  if (!d.focusInside) add('ts-dialog-focus', 'Focus stayed outside the dialog after it opened. Move focus to the dialog or its first control.');
+  if (d.escapedTo) add('ts-dialog-focus-contained', `Pressing Tab in the modal dialog moved focus to ${d.escapedTo}, behind it.`);
+  if (!d.closed) add('ts-dialog-escape', 'The dialog was still open after pressing Escape.');
+  else if (d.focusLost) add('ts-dialog-focus-return', 'After Escape closed the dialog, focus was on the page itself instead of the control that opened it.');
+  return f;
+}
+
+/** Findings ({ id, review, target, html, summary }) grouped into results in axe's shape. */
+export function toResults(findings) {
+  const by = new Map();
+  for (const x of findings) {
+    const key = x.id + '|' + x.review;
+    if (!by.has(key)) by.set(key, { id: x.id, review: x.review, nodes: [] });
+    by.get(key).nodes.push({ target: x.target, html: x.html, summary: x.summary });
+  }
+  return [...by.values()];
+}
+
+// ---- The accessibility tree (what assistive technology reads), from Chrome's DevTools Protocol ----
+
+const RELATIONS = new Set(['labelledby', 'describedby', 'controls', 'owns', 'activedescendant', 'details', 'errormessage', 'flowto']);
+
+function nameFrom(name) {
+  const s = (name?.sources || []).find(x => x.value && String(x.value.value ?? '').trim() && !x.superseded);
+  if (!s) return null;
+  if (s.type === 'relatedElement') return s.attribute || ({ labelfor: 'label', labelwrapped: 'label', tablecaption: 'caption' }[s.nativeSource] ?? s.nativeSource ?? 'related element');
+  if (s.type === 'contents') return 'contents';
+  if (s.type === 'placeholder') return 'placeholder';
+  return s.attribute || s.nativeSource || s.type;
+}
+
+/** One CDP AX node in the shape AxNode (TestStudio.Core) reads. */
+export function pruneNode(n, parent = null) {
+  const props = {};
+  for (const p of n.properties || []) {
+    if (RELATIONS.has(p.name) || p.value?.value === undefined) continue;
+    props[p.name] = String(p.value.value);
+  }
+  const value = n.value?.value;
+  return { id: n.nodeId, parent, role: n.role?.value || 'unknown', name: String(n.name?.value ?? ''), nameFrom: nameFrom(n.name),
+    description: n.description?.value ? String(n.description.value) : null, value: value === undefined || value === '' ? null : String(value),
+    props: Object.keys(props).length ? props : null, children: [] };
+}
+
+/** The whole tree with ignored nodes left out (their children move up), capped at maxNodes. */
+export async function axTree(cdp, maxNodes = 5000) {
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  if (!nodes.length) return [];
+  const byId = new Map(nodes.map(n => [n.nodeId, n]));
+  const out = [];
+  // Kept descendants of a node, through ignored ones; iterative so deep pages don't overflow the stack.
+  const root = nodes.find(n => !n.parentId) || nodes[0];
+  const stack = [{ n: root, parent: null }];
+  const recs = new Map();
+  while (stack.length && out.length < maxNodes) {
+    const { n, parent } = stack.pop();
+    const keep = !n.ignored && n.role?.value !== 'InlineTextBox';
+    let id = parent;
+    if (keep) {
+      const rec = pruneNode(n, parent);
+      out.push(rec); recs.set(rec.id, rec);
+      if (parent && recs.has(parent)) recs.get(parent).children.push(rec.id);
+      id = rec.id;
+    }
+    const kids = (n.childIds || []).map(c => byId.get(c)).filter(Boolean);
+    for (let i = kids.length - 1; i >= 0; i--) stack.push({ n: kids[i], parent: id });
+  }
+  return out;
+}
+
+/** The AX node of the focused element (for the Tab order), or null. */
+export async function focusedAxNode(cdp) {
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'document.activeElement' });
+  if (!result?.objectId) return null;
+  try {
+    const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
+    const n = nodes.find(x => !x.ignored) || nodes[0];
+    return n ? pruneNode(n) : null;
+  } finally {
+    await cdp.send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => { });
+  }
+}

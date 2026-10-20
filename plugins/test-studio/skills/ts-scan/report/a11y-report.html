@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accessibility report</title>
+<style>
+  /* Rivet's values (IU's design system, as the app uses it), copied in so the file stands alone when shared: the
+     light theme's white ground, neutral greys and crimson accent; the dark theme's ground and cream accent. Impact
+     colours differ in lightness as well as hue, and always come with their names. Rivet has no serif for display,
+     so --serif is its sans too. data-theme (light or dark) is set when the viewer chose a theme in the app;
+     without it the report follows the system setting. */
+  :root {
+    --paper: #ffffff; --panel: #ffffff; --sunken: #f7f9fb; --ink: #1f2528; --ink-2: #343c42; --ink-3: #465367;
+    --line: #dae5ec; --line-2: #abb6c9; --accent: #990000; --focus: #990000;
+    --critical: #770000; --critical-bg: #fff6f5; --serious: #d42206; --serious-bg: #fef7f1;
+    --moderate: #552902; --moderate-bg: #fffbf0; --minor: #465367; --minor-bg: #f7f9fb;
+    --pass: #13650b; --pass-bg: #f5fff6; --review: #562a7d; --review-bg: #fcfbfe;
+    --sans: "Roboto Flex Variable", "Roboto Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --serif: var(--sans);
+    --mono: "Roboto Mono Variable", "Roboto Mono", Consolas, Monaco, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --paper: #1f2528; --panel: #263245; --sunken: #101728; --ink: #ffffff; --ink-2: #dae5ec; --ink-3: #abb6c9;
+      --line: #465367; --line-2: #8595ad; --accent: #efdfc8; --focus: #efdfc8;
+      --critical: #faa094; --critical-bg: #3a1618; --serious: #ff9602; --serious-bg: #3a2113;
+      --moderate: #ffd77a; --moderate-bg: #342a10; --minor: #abb6c9; --minor-bg: #263245;
+      --pass: #7fd6a2; --pass-bg: #14291d; --review: #c3b0ff; --review-bg: #251d3a;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --paper: #1f2528; --panel: #263245; --sunken: #101728; --ink: #ffffff; --ink-2: #dae5ec; --ink-3: #abb6c9;
+    --line: #465367; --line-2: #8595ad; --accent: #efdfc8; --focus: #efdfc8;
+    --critical: #faa094; --critical-bg: #3a1618; --serious: #ff9602; --serious-bg: #3a2113;
+    --moderate: #ffd77a; --moderate-bg: #342a10; --minor: #abb6c9; --minor-bg: #263245;
+    --pass: #7fd6a2; --pass-bg: #14291d; --review: #c3b0ff; --review-bg: #251d3a;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 350 15px/1.55 var(--sans); }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+  .skip { position: absolute; left: 16px; top: -48px; background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 4px; z-index: 10; }
+  .skip:focus { top: 12px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
+  code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
+  h1, h2, h3 { font-family: var(--sans); font-weight: 800; letter-spacing: -0.01em; margin: 0; }
+  .eyebrow { font: 600 11.5px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
+
+  /* Masthead */
+  .grid { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 0 56px; }
+  .grid > .col { grid-column: 2; }
+  header.mast { border-bottom: 1px solid var(--line); padding: 48px 0 32px; }
+  header.mast h1 { font-size: 40px; line-height: 1.1; margin-top: 12px; }
+  dl.meta { display: flex; flex-wrap: wrap; gap: 12px 40px; margin: 24px 0 0; }
+  dl.meta div { min-width: 0; }
+  dl.meta dt { font: 600 11px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 6px; }
+  dl.meta dd { margin: 0; font-size: 14px; color: var(--ink); }
+
+  /* Verdict */
+  .verdict { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; padding: 56px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  .verdict h2 { font-size: 28px; line-height: 1.2; }
+  .verdict .lede { color: var(--ink-2); margin: 12px 0 0; max-width: 58ch; }
+  .scorecard { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px 18px; }
+  .tally { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 16px; }
+  .tally .n { font: 900 34px/1 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .tally .zero .n { color: var(--ink-3) !important; font-weight: 400; }
+  .tally .l { font-size: 12px; color: var(--ink-2); margin-top: 8px; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .bar { display: flex; height: 12px; border-radius: 2px; overflow: hidden; background: var(--sunken); margin-top: 18px; }
+  .bar span + span { border-left: 2px solid var(--panel); }
+  .coverage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }
+  .coverage b { display: block; font: 600 17px/1.2 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
+
+  /* Layout: contents rail + sections */
+  .body { padding: 64px 0 96px; }
+  nav.toc { position: sticky; top: 24px; align-self: start; font-size: 13.5px; }
+  nav.toc ol { list-style: none; margin: 12px 0 0; padding: 0; border-left: 1px solid var(--line); }
+  nav.toc a { display: block; padding: 5px 0 5px 14px; color: var(--ink-2); text-decoration: none; margin-left: -1px; border-left: 2px solid transparent; }
+  nav.toc a:hover { color: var(--ink); border-left-color: var(--line-2); }
+  nav.toc a[aria-current="true"] { color: var(--ink); border-left-color: var(--ink); font-weight: 600; }
+  section { margin-bottom: 80px; scroll-margin-top: 20px; }
+  section > h2 { font-size: 26px; margin-bottom: 8px; }
+  section > .sub { color: var(--ink-2); margin: 0 0 24px; max-width: 68ch; }
+  .ai { font: 600 10.5px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); border: 1px solid var(--line-2);
+        padding: 3px 5px; border-radius: 3px; margin-left: 6px; vertical-align: middle; }
+  .summary p { font-size: 16.5px; line-height: 1.6; margin: 12px 0 0; max-width: 68ch; }
+
+  /* Filters */
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 24px; }
+  .filters button { font: 500 13px var(--sans); color: var(--ink-2); background: var(--panel); border: 1px solid var(--line-2); border-radius: 4px; padding: 6px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+  .filters button:hover { border-color: var(--ink-3); }
+  .filters button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .filters .c { font-variant-numeric: tabular-nums; opacity: .8; }
+
+  /* Rule cards */
+  article.rule { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; margin-bottom: 16px; overflow: hidden; }
+  .rule-head { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: start; padding: 20px 20px 16px; }
+  .rule-head h3 { font: 600 17px/1.35 var(--sans); letter-spacing: 0; }
+  .pill { font: 600 11px/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; padding: 5px 8px; border-radius: 4px; white-space: nowrap; margin-top: 1px; min-width: 76px; text-align: center; }
+  .count { color: var(--ink-2); font-size: 13px; white-space: nowrap; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: 12px; color: var(--ink-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 2px 7px; }
+  .chip.adv { border-style: dashed; }
+  .advice { display: grid; grid-template-columns: 1fr 1.3fr; gap: 32px; padding: 6px 20px 24px; }
+  .advice h4 { font: 600 12px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 8px; }
+  .advice code, .summary code { background: var(--sunken); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: .88em; }
+  .advice p { margin: 0; color: var(--ink-2); white-space: pre-line; max-width: 68ch; }
+  .ref { font-size: 13px; margin-top: 10px; display: inline-block; }
+  .elements { border-top: 1px solid var(--line-2); }
+  details.el { border-top: 1px solid var(--line); }
+  details.el:first-child { border-top: 0; }
+  details.el > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 16px minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; padding: 11px 20px; align-items: baseline; }
+  details.el > summary::-webkit-details-marker { display: none; }
+  details.el > summary::before { content: "›" / ""; color: var(--ink-3); transition: transform .15s; display: inline-block; }
+  details.el[open] > summary::before { transform: rotate(90deg); }
+  details.el > summary:hover, details.el[open] { background: var(--sunken); }
+  .sel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+  .where { color: var(--ink-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .el-body { display: grid; grid-template-columns: 1fr 1.3fr; gap: 32px; padding: 8px 20px 24px; }
+  .el-body.noshot { grid-template-columns: minmax(0, 1fr); }
+  figure { margin: 0; }
+  figure img { width: 100%; height: auto; border: 1px solid var(--line-2); border-radius: 4px; display: block; background: var(--panel); }
+  figcaption { font: 600 10.5px/1.4 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin-top: 8px; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; margin: 0 0 12px; white-space: pre-wrap; word-break: break-word; }
+  .checks { font-size: 13px; color: var(--ink-2); margin: 0 0 12px; }
+  .checks p { margin: 0 0 4px; font-weight: 600; color: var(--ink); }
+  .checks ul { margin: 0 0 8px; padding-left: 18px; }
+  .checks li { margin: 4px 0; }
+  .seen { font-size: 13px; color: var(--ink-2); margin: 0; padding-left: 18px; }
+  .more { padding: 12px 20px; font-size: 13px; color: var(--ink-3); border-top: 1px solid var(--line); }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 14px; border-top: 1px solid var(--line); vertical-align: top; }
+  thead th { border-top: 0; font: 600 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); background: var(--sunken); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-weight: 500; }
+  .principle td { background: var(--sunken); font-weight: 600; color: var(--ink-2); font-size: 12.5px; }
+  .v22 { font-size: 11px; color: var(--ink-3); border: 1px solid var(--line-2); border-radius: 3px; padding: 0 4px; margin-left: 6px; }
+
+  .adv-head { font-size: 17px; margin: 32px 0 12px; color: var(--ink-2); }
+  .method p, .method li { color: var(--ink-2); max-width: 72ch; }
+  .method details { margin-top: 12px; }
+  .method summary { cursor: pointer; color: var(--ink); }
+  footer { border-top: 1px solid var(--line); padding: 20px 0 40px; color: var(--ink-3); font-size: 12.5px; }
+  .empty { background: var(--panel); border: 1px dashed var(--line-2); border-radius: 4px; padding: 22px; color: var(--ink-2); }
+
+  @media (max-width: 860px) {
+    .wrap { padding: 0 16px; }
+    header.mast h1 { font-size: 30px; }
+    .grid, .verdict, .advice, .el-body { grid-template-columns: minmax(0, 1fr); }
+    .grid > .col { grid-column: 1; }
+    .verdict { gap: 24px; }
+    nav.toc { display: none; }
+    .el-body { padding-left: 20px; }
+    details.el > summary { grid-template-columns: 16px minmax(0, 1fr); }
+    details.el > summary .where { grid-column: 2; }
+    .tally .n { font-size: 24px; }
+    .rule-head { grid-template-columns: minmax(0, 1fr); }
+    table { display: block; overflow-x: auto; }
+  }
+  @media print {
+    body { background: #fff; font-size: 11pt; }
+    nav.toc, .filters, .skip { display: none; }
+    .grid { grid-template-columns: 1fr; } .grid > .col { grid-column: 1; }
+    article.rule, tr { break-inside: avoid; }
+    details.el > summary::before { display: none; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the report</a>
+<header class="mast" role="banner"><div class="wrap grid"><div class="col" id="mast"></div></div></header>
+<main id="main" tabindex="-1">
+  <div class="wrap">
+    <div class="grid"><div class="col verdict" id="verdict"></div></div>
+    <div class="grid body">
+      <nav class="toc" aria-label="Report sections">
+        <span class="eyebrow">Contents</span>
+        <ol id="toc"></ol>
+      </nav>
+      <div id="sections"></div>
+    </div>
+  </div>
+</main>
+<footer role="contentinfo"><div class="wrap" id="foot"></div></footer>
+<script id="data" type="application/json">/*DATA*/null</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const S = D.scan;
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Model text: escaped, with `inline code` set as code.
+  const prose = s => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
+  const IMPACTS = ['Critical', 'Serious', 'Moderate', 'Minor'];
+  const color = i => `var(--${i.toLowerCase()})`;
+  const bg = i => `var(--${i.toLowerCase()}-bg)`;
+  const pill = i => `<span class="pill" style="color:${color(i)};background:${bg(i)}">${esc(i)}</span>`;
+  const when = new Date(S.startedUtc);
+  // Scans before the browser was recorded ran in Chromium. Firefox and WebKit have no keyboard checks or tree.
+  const browser = S.browser || 'Chromium';
+  const chromiumOnly = browser === 'Firefox' || browser === 'WebKit';
+  const rules =Object.fromEntries(S.rules.map(r => [r.id, r]));
+  const states = Object.fromEntries(S.states.map(s => [s.id, s]));
+  const pagesOf = list => [...new Set(list.flatMap(i => i.occurrences.map(o => o.pagePath)))];
+  // Baseline = fails WCAG 2.1 A/AA (what the verdict measures); advisory = WCAG 2.2 additions and best practices.
+  const baseline = S.issues.filter(i => D.baseline.includes(i.ruleId));
+  const advisory = S.issues.filter(i => !D.baseline.includes(i.ruleId));
+  const byImpact = Object.fromEntries(IMPACTS.map(i => [i, baseline.filter(x => x.impact === i).length]));
+  const failing = D.criteria.filter(c => c.status === 'fail');
+  const failing21 = failing; // the criteria are the chosen standard's only
+  const minutes = S.durationMs / 60000;
+
+  document.title = `Accessibility report: ${S.appName}`;
+  document.getElementById('mast').innerHTML = `
+    <span class="eyebrow">Accessibility report</span>
+    <h1>${esc(S.appName)}</h1>
+    ${D.unreviewed ? `<p class="sub">Local scan of ${esc(S.baseUrl)}, no reviewer verdicts</p>` : ''}
+    <dl class="meta">
+      <div><dt>Site</dt><dd>${esc(S.baseUrl)}</dd></div>
+      <div><dt>Scanned</dt><dd>${esc(when.toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }))}</dd></div>
+      <div><dt>Standard</dt><dd>${esc(D.standard)}</dd></div>
+      <div><dt>Mode</dt><dd>${esc(S.mode)}</dd></div>
+      <div><dt>Engine</dt><dd>axe-core ${esc(S.axeVersion)}, ${chromiumOnly ? '' : 'keyboard, '}layout and clickable-area checks, in ${esc(browser)}</dd></div>
+    </dl>`;
+
+  // The verdict: failures of the scan's standard decide it; best practices (and 2.2 additions, under 2.1) are advisory.
+  const headline = baseline.length === 0 && advisory.length === 0
+    ? 'No automated failures found'
+    : failing21.length > 0
+      ? `${plural(failing21.length, 'success criterion', 'success criteria')} of ${esc(D.standard)} failed`
+      : 'Advisory issues only';
+  const lede = baseline.length === 0 && advisory.length === 0
+    ? 'Automated checks found no failures on the pages and UI states they reached. That is necessary, not sufficient: keyboard use, screen reader output and content meaning still need a manual review before claiming conformance.'
+    : failing21.length > 0
+      ? `Automated checks found ${plural(baseline.length, 'element')} that fail ${D.standard}, across ${plural(pagesOf(baseline).length, 'page')}. Barriers like these can block people who use screen readers, keyboards or magnification. Automated checks cannot prove conformance; see <a href="#method">Method and limits</a>.`
+      : `Nothing failed ${esc(D.standard)}. The issues below are best practices (or WCAG 2.2 additions, under 2.1): worth fixing, but not failures of the standard this report measures.`;
+  const total = Math.max(1, baseline.length);
+  document.getElementById('verdict').innerHTML = `
+    <div>
+      <span class="eyebrow">Result</span>
+      <h2 style="margin-top:10px">${esc(headline)}</h2>
+      <p class="lede">${lede}</p>
+    </div>
+    <div class="scorecard">
+      <div class="tally" role="list" aria-label="${esc(D.standard)} failures by impact">
+        ${IMPACTS.map(i => `<div role="listitem" class="${byImpact[i] ? '' : 'zero'}"><div class="n" style="color:${byImpact[i] ? color(i) : 'var(--ink-2)'}">${byImpact[i]}</div><div class="l"><span class="dot" style="background:${color(i)}"></span>${i}</div></div>`).join('')}
+      </div>
+      <div class="bar" aria-hidden="true">${IMPACTS.map(i => `<span style="width:${100 * byImpact[i] / total}%;background:${color(i)}"></span>`).join('')}</div>
+      <div class="coverage">
+        <div><b>${S.pages}</b>pages</div>${S.views ? `<div><b>${S.views}</b>views</div>` : ''}<div><b>${S.states.length}</b>UI states</div><div><b>${S.interactions}</b>clicks</div>
+        <div><b>${advisory.length}</b>advisory issues</div><div><b>${S.review.length}</b>to review by hand</div><div><b>${minutes < 1 ? '&lt;1' : minutes.toFixed(0)} min</b>scan time</div>
+      </div>
+    </div>`;
+
+  const sections = [];
+  if (S.summary) sections.push(['summary', 'Summary', `
+    <h2>Summary <span class="ai" title="Written by the configured language model from the scan results">Written by the LLM</span></h2>
+    <div class="summary"><p>${prose(S.summary)}</p></div>`]);
+
+  // Issues, one card per rule.
+  const ruleIds = [...new Set(baseline.map(i => i.ruleId))];
+  const advisoryIds = [...new Set(advisory.map(i => i.ruleId))];
+  // axe's failure summary: "Fix any of the following:" headings, each followed by indented checks.
+  const checks = text => {
+    const out = []; let list = null;
+    for (const line of String(text || '').split('\n').map(l => l.trim()).filter(Boolean)) {
+      if (/:$/.test(line)) { out.push(`<p>${esc(line)}</p>`); list = []; out.push(list); }
+      else { if (!list) { list = []; out.push(list); } list.push(`<li>${esc(line)}</li>`); }
+    }
+    return `<div class="checks">${out.map(x => Array.isArray(x) ? `<ul>${x.join('')}</ul>` : x).join('')}</div>`;
+  };
+  const card = (id, list, limit) => {
+    const r = rules[id];
+    const pages = pagesOf(list);
+    const chips = r.criteria.map(c => { const k = D.criteria.find(x => x.id === c); return `<span class="chip">WCAG ${esc(c)}${k ? ' ' + esc(k.name) : ''} · ${esc(k ? k.level : '')}</span>`; }).join('')
+      + (D.baseline.includes(r.id) ? '' : `<span class="chip adv">${esc(r.level)} · advisory</span>`);
+    const why = r.aiWhy || r.description;
+    const fix = r.aiFix;
+    const els = list.slice(0, limit).map(i => {
+      const first = states[i.occurrences[0].stateId];
+      const shot = i.screenshotFile && D.shots[i.screenshotFile];
+      return `<details class="el"><summary><span class="sel mono">${esc(i.target)}</span><span class="where">${esc(i.occurrences[0].pagePath)}${first && first.steps.length ? ' · ' + esc(first.label.toLowerCase()) : ''}${i.occurrences.length > 1 ? ` · +${i.occurrences.length - 1} more ${i.occurrences.length === 2 ? 'page' : 'pages'}` : ''}</span></summary>
+        <div class="el-body${shot ? '' : ' noshot'}">
+          ${shot ? `<figure><img src="${shot}" alt="The failing element on ${esc(i.occurrences[0].pagePath)}, outlined" loading="lazy"><figcaption>${esc(i.occurrences[0].pagePath)} · ${esc(first ? first.label.toLowerCase() : '')}</figcaption></figure>` : ''}
+          <div>
+            <pre><code>${esc(i.html)}</code></pre>
+            ${checks(i.failureSummary)}
+            ${i.occurrences.length > 1 ? `<p class="eyebrow" style="margin:0 0 6px">Also on</p><ul class="seen">${i.occurrences.slice(1, 12).map(o => `<li>${esc(o.pagePath)}</li>`).join('')}${i.occurrences.length > 12 ? `<li>and ${i.occurrences.length - 12} more</li>` : ''}</ul>` : ''}
+          </div>
+        </div></details>`;
+    }).join('');
+    return `<article class="rule" data-impact="${D.baseline.includes(r.id) ? esc(r.impact) : 'Advisory'}" aria-labelledby="r-${esc(id)}">
+      <div class="rule-head">${pill(r.impact)}<div><h3 id="r-${esc(id)}">${esc(r.help)}</h3><div class="chips">${chips}</div></div>
+        <div class="count">${plural(list.length, 'element')} · ${plural(pages.length, 'page')}</div></div>
+      <div class="advice">
+        <div><h4>Why it matters ${r.aiWhy ? '<span class="ai">LLM</span>' : ''}</h4><p>${prose(why)}</p></div>
+        <div class="fix"><h4>How to fix ${fix ? '<span class="ai">LLM</span>' : ''}</h4><p>${fix ? prose(fix) : esc('See the rule reference for the fix; the failure message on each element says what to change.')}</p>
+          <a class="ref" href="${esc(r.helpUrl)}">Rule reference: ${esc(r.id)}<span aria-hidden="true"> ↗</span></a></div>
+      </div>
+      <div class="elements">${els}</div>
+      ${list.length > limit ? `<div class="more">${list.length - limit} more elements not shown.</div>` : ''}
+    </article>`;
+  };
+  sections.push(['issues', 'Issues', S.issues.length === 0
+    ? `<h2>Issues</h2><div class="empty">No element failed an automated rule.</div>`
+    : `<h2>Issues</h2><p class="sub">Grouped by rule, most severe first. Each element is listed once, with the first page and UI state where it appeared; expand one for its markup and a screenshot.</p>
+       <div class="filters" role="group" aria-label="Show issues by impact">
+         <button type="button" aria-pressed="true" data-f="all">All <span class="c">${S.issues.length}</span></button>
+         ${IMPACTS.filter(i => byImpact[i]).map(i => `<button type="button" aria-pressed="false" data-f="${i}"><span class="dot" style="background:${color(i)}"></span>${i} <span class="c">${byImpact[i]}</span></button>`).join('')}
+         ${advisory.length ? `<button type="button" aria-pressed="false" data-f="Advisory">Advisory <span class="c">${advisory.length}</span></button>` : ''}
+       </div>
+       <div id="rules">${ruleIds.map(id => card(id, S.issues.filter(i => i.ruleId === id), 40)).join('')}
+         ${advisoryIds.length ? `<h3 class="adv-head" data-impact="Advisory">Advisory: WCAG 2.2 additions and best practices</h3>` + advisoryIds.map(id => card(id, S.issues.filter(i => i.ruleId === id), 40)).join('') : ''}</div>`]);
+
+  // WCAG criteria, grouped by principle.
+  const STATUS = {
+    fail: ['Fails', 'var(--critical)'], review: ['Needs review', 'var(--review)'],
+    pass: ['No automated failures', 'var(--ink-2)'], noautomatedfailures: ['No automated failures', 'var(--ink-2)'], manual: ['Manual check', 'var(--ink-3)'],
+    reviewed: ['Pass (reviewed)', 'var(--pass)'], na: ['Not applicable', 'var(--ink-3)'],
+  };
+  const PRINCIPLES = { 1: 'Perceivable', 2: 'Operable', 3: 'Understandable', 4: 'Robust' };
+  const rows = [];
+  let principle = 0;
+  for (const c of D.criteria) {
+    const p = +c.id[0];
+    if (p !== principle) { principle = p; rows.push(`<tr class="principle"><td colspan="4">${p}. ${PRINCIPLES[p]}</td></tr>`); }
+    const [label, col] = STATUS[c.status];
+    const n = (c.issues ? ` <span class="count">(${c.issues})</span>` : '') + (c.note || c.reviewedBy ? `<div class="count">${esc([c.reviewedBy, c.note].filter(Boolean).join(': '))}</div>` : '');
+    rows.push(`<tr><td class="mono">${esc(c.id)}</td><td>${esc(c.name)}${c.version === '2.2' ? '<span class="v22" title="Added in WCAG 2.2">2.2</span>' : ''}</td><td>${esc(c.level)}</td>
+      <td><span class="status" style="color:${col}"><span class="dot" style="background:${col}"></span>${label}</span>${n}</td></tr>`);
+  }
+  const counts = Object.fromEntries(Object.keys(STATUS).map(k => [k, D.criteria.filter(c => c.status === k).length]));
+  sections.push(['criteria', 'WCAG criteria', `<h2>WCAG criteria</h2>
+    <p class="sub">${D.unreviewed
+      ? `Every success criterion of ${esc(D.standard)}, from the automated checks alone (a local scan: nobody has reviewed it): ${counts.fail} fail, ${counts.review} need review, ${counts.noautomatedfailures} had no automated failures, and ${counts.manual} still need a person.`
+      : `Every success criterion of ${esc(D.standard)}, with reviewers' verdicts: ${counts.fail} fail, ${counts.reviewed} passed review, ${counts.na} not applicable, ${counts.review} need review, ${counts.pass} had no automated failures, and ${counts.manual} still need a person. ${D.decided} of ${D.criteria.length} are decided (failed by the tools or reviewed).`} “No automated failures” is not a pass: tools check only part of what most criteria require.</p>
+    <table><thead><tr><th scope="col">Criterion</th><th scope="col">Name</th><th scope="col">Level</th><th scope="col">Result</th></tr></thead><tbody>${rows.join('')}</tbody></table>`]);
+
+  // Pages
+  const pageRows = [...new Set(S.states.map(s => s.pagePath))].map(path => {
+    const st = S.states.filter(s => s.pagePath === path);
+    const issues = S.issues.filter(i => i.occurrences.some(o => o.pagePath === path));
+    const worst = IMPACTS.find(i => issues.some(x => x.impact === i));
+    return `<tr><td class="mono">${esc(path)}</td><td>${esc(st[0].pageTitle)}</td><td class="num">${st.length}</td>
+      <td class="num">${issues.length ? `<span class="status" style="color:${color(worst)}">${issues.length}</span>` : '<span style="color:var(--pass)">0</span>'}</td></tr>`;
+  }).join('');
+  sections.push(['pages', 'Pages', `<h2>Pages</h2><p class="sub">Each page was checked as loaded and again after every click that changed it.</p>
+    <table><thead><tr><th scope="col">Page</th><th scope="col">Title</th><th scope="col" class="num">UI states</th><th scope="col" class="num">Issues</th></tr></thead><tbody>${pageRows}</tbody></table>`]);
+
+  if (S.review.length) {
+    const reviewIds = [...new Set(S.review.map(i => i.ruleId))];
+    sections.push(['review', 'Needs review', `<h2>Needs review</h2><p class="sub">axe couldn't decide these (for example, text over a background image). A person should check each one, including focus order jumps the keyboard check noticed.</p>
+      ${reviewIds.map(id => card(id, S.review.filter(i => i.ruleId === id), 15)).join('')}`]);
+  }
+
+  // The application's issue history: issues earlier scans found that a later one, checking the same pages, no longer did.
+  const fixedIssues = D.fixedIssues || [];
+  if (fixedIssues.length) {
+    const day = d => new Date(d).toLocaleDateString();
+    const fixedRows = fixedIssues.map(t => `<tr><td>${esc(t.help)}<div class="mono count">${esc(t.target)}</div><div class="count">${esc(t.pages.slice(0, 3).join(', '))}${t.pages.length > 3 ? ` and ${t.pages.length - 3} more` : ''}</div></td>
+      <td>${esc(t.impact)}</td><td>${esc(day(t.firstSeenAt))}</td><td>${esc(day(t.fixedAt))}${t.reopened ? `<div class="count">fixed before, came back ${plural(t.reopened, 'time')}</div>` : ''}</td></tr>`).join('');
+    sections.push(['fixed', 'Fixed issues', `<h2>Fixed issues</h2><p class="sub">${plural(fixedIssues.length, 'issue')} that earlier scans found and a later scan of the same pages no longer did, as of this scan. An issue counts as fixed only when the scan checked every page it was last seen on, with the check that found it.</p>
+      <table><thead><tr><th scope="col">Issue</th><th scope="col">Impact</th><th scope="col">First found</th><th scope="col">Fixed</th></tr></thead><tbody>${fixedRows}</tbody></table>`]);
+  }
+
+  // Results reviewers took out of the issues: listed here, so the report never leaves one out without saying so.
+  if (S.marked.length) {
+    const markRows = S.marked.map(m => `<tr><td>${esc(rules[m.issue.ruleId] ? rules[m.issue.ruleId].help : m.issue.ruleId)}<div class="mono count">${esc(m.issue.target)}</div><div class="count">${esc(m.issue.occurrences[0].pagePath)}${m.needsReview ? ' · was to review by hand' : ''}</div></td>
+      <td>${esc(m.kindLabel)}</td><td>${esc([m.markedBy, m.note].filter(Boolean).join(': '))}</td></tr>`).join('');
+    sections.push(['marked', 'Marked by reviewers', `<h2>Marked by reviewers</h2><p class="sub">Reviewers marked ${plural(S.marked.length, 'result')} as a false positive or by design. They are not counted in the issues above or as failures in the WCAG criteria.</p>
+      <table><thead><tr><th scope="col">Result</th><th scope="col">Mark</th><th scope="col">Reviewer and reason</th></tr></thead><tbody>${markRows}</tbody></table>`]);
+  }
+
+  sections.push(['method', 'Method and limits', `<div class="method"><h2>Method and limits</h2>
+    <p>Test Studio opened each page discovered on the live app in ${esc(browser)} and ran axe-core ${esc(S.axeVersion)} with the WCAG 2.0, 2.1 and 2.2 A/AA rules and best practices.
+    It then clicked every control that acts on the page itself (buttons, disclosures, tabs, menus, dialog triggers, checkboxes${S.mode === 'Read-only' ? '' : ', and submit buttons'}), up to two clicks deep,
+    and checked each new UI state again. Links to other pages were covered by discovery. Confirmation dialogs were dismissed.${S.mode === 'Read-only' ? ' This was a read-only scan: submit buttons and buttons such as Delete or Save were not clicked.' : ''}</p>
+    <p>On each page as loaded, it also rendered the page at 320 px (reflow), 640 px (as 200% zoom) and with increased text spacing, looking for text that is cut off, overlaps other text or scrolls sideways; checked target sizes and elements that look clickable but are not controls${chromiumOnly ? `. The keyboard checks and the accessibility tree need Chrome, Edge or Chromium, so this ${esc(browser)} scan did not press Tab through the page, check dialog focus or save the tree. Rules from these checks start with “ts-”.</p>` : `; and saved the browser accessibility tree, from which the screen reader text in the app is rendered (an approximation of what NVDA says, not a recording). It also pressed Tab through every stop to check that controls can be reached, that focus doesn't get stuck and that it is visible, and tried the skip link. For each dialog a click opened, it checked that focus moved into the dialog, stayed inside a modal one, and that Escape closed it. Rules from these checks start with “ts-”.</p>`}
+    <p>Automated testing finds only some accessibility barriers. It cannot judge whether alt text is meaningful, whether every task can be completed with a keyboard alone, whether the focus order makes sense, or how a screen reader announces changes. Conformance with ${esc(D.standard)} needs a manual review as well${D.unreviewed ? ', which this local scan has not had.' : ': the criteria table shows which criteria reviewers have decided.'}</p>
+    ${S.skipped.length ? `<details><summary>${plural(S.skipped.length, 'control')} not clicked</summary><ul>${S.skipped.map(s => `<li>${esc(s)}</li>`).join('')}</ul></details>` : ''}</div>`]);
+
+  document.getElementById('sections').innerHTML = sections.map(([id, , html]) => `<section id="${id}" aria-labelledby="h-${id}">${html.replace('<h2', `<h2 id="h-${id}"`)}</section>`).join('');
+  document.getElementById('toc').innerHTML = sections.map(([id, label]) => `<li><a href="#${id}">${label}</a></li>`).join('');
+  document.getElementById('foot').textContent = D.unreviewed
+    ? `${D.unreviewed} (local scan, no review), ${new Date(D.generatedUtc).toLocaleString()}. Automated results only; not a legal determination of compliance.`
+    : `Generated by Test Studio on ${new Date(D.generatedUtc).toLocaleString()}. Automated results and reviewer verdicts; not a legal determination of compliance.`;
+
+  // Contents: mark the section being read.
+  const links = [...document.querySelectorAll('#toc a')];
+  const spy = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting) links.forEach(a => a.setAttribute('aria-current', String(a.hash === '#' + e.target.id)));
+  }, { rootMargin: '0px 0px -70% 0px' });
+  document.querySelectorAll('#sections > section').forEach(s => spy.observe(s));
+
+  const buttons = document.querySelectorAll('.filters button');
+  buttons.forEach(b => b.addEventListener('click', () => {
+    buttons.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    document.querySelectorAll('#rules [data-impact]').forEach(a => { a.hidden = b.dataset.f !== 'all' && a.dataset.impact !== b.dataset.f; });
+  }));
+})();
+</script>
+</body>
+</html>

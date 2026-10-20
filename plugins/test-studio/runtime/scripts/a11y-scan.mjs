@@ -1,0 +1,538 @@
+// Accessibility scan of an application's discovered pages, driving Playwright directly (no MCP). Ported from the
+// desktop TestStudio's AccessibilityScanner.cs. Run by AccessibilityScanService (the worker):
+//
+//   node scripts/a11y-scan.mjs --input=<json file>
+//
+// The input names the base URL, the pages, the saved sign-in, the checks and the output folder. On each page it runs
+// axe-core and the clickable-area checks on the page as loaded and on each UI state its clicks reach (up to ten clicks
+// deep, one in a quick scan), walks it with Tab, renders it at several sizes for the UI check, and saves its accessibility tree. Progress
+// goes to stderr as "TS_PROGRESS {json}" lines; "stop" on stdin ends the scan after the current page. Everything
+// found goes to <outDir>/raw.json (read by ScanAssembler), with screenshots, snapshots and trees beside it; stdout
+// gets one summary line.
+import { chromium, firefox, webkit } from '@playwright/test';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { settlePage, trackRequests } from './settle.mjs';
+import { changesData, describeStep, looksDestructive, mayChangeData, replaySteps, stepLocator } from './click-steps.mjs';
+import {
+  INIT_SCRIPT, readLive, runAxe, runScannerChecks, textCheck, reflowCheck, drawOverlay, rectsFor, highlight, clearHighlight,
+  tabWalk, analyzeWalk, dialogCheck, analyzeDialog, toResults, axTree, focusedAxNode,
+} from './a11y-checks.mjs';
+
+const VIEWPORT = { width: 1280, height: 800 };
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa', 'best-practice'];
+// WCAG 1.4.12's test values.
+const SPACING_CSS = '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }';
+
+const inputArg = process.argv.find(a => a.startsWith('--input='));
+if (!inputArg) { console.error('Usage: node scripts/a11y-scan.mjs --input=<json file>'); process.exit(2); }
+const input = JSON.parse(readFileSync(inputArg.slice('--input='.length), 'utf8'));
+const { baseUrl, pages: targets, storageState, loginPath, signedIn, allowDataChanges, outDir } = input;
+// The developer tool (ts) sets this: controls that look destructive stay unclicked even when data changes are allowed.
+const keepDestructiveGuard = input.keepDestructiveGuard === true;
+const checks = { crawl: true, keyboard: true, uiCheck: true, tree: true, ...(input.checks || {}) };
+// input.depth: "quick" clicks only the controls on the page as loaded (one click deep); "deep" photographs every
+// failing element, with no screenshot cap; "standard" (the default) is neither.
+const depth = ['quick', 'deep'].includes(input.depth) ? input.depth : 'standard';
+const MAX_DEPTH = depth === 'quick' ? 1 : 10;
+const MAX_SHOTS = depth === 'deep' ? Infinity : 150, MAX_SHOTS_PER_STATE = depth === 'deep' ? Infinity : 10;
+// A page's or view's crawl has no click or state limit; MAX_DEPTH bounds it.
+const base = new URL(baseUrl);
+mkdirSync(outDir, { recursive: true });
+
+const axePath = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
+const signOut = /\b(log ?out|sign ?out|log ?off|sign ?off)\b/i;
+const plainError = text => String(text).replace(/\u001b\[[0-9;]*m/g, '').split('\n')[0].trim();
+
+let stopRequested = false;
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', text => { if (text.includes('stop')) stopRequested = true; });
+process.stdin.on('error', () => { });
+
+const raw = { axeVersion: '', interactions: 0, stopped: false, skipped: [], states: [], uiChecks: [] };
+const skippedSet = new Set();
+const skip = why => { if (!skippedSet.has(why) && skippedSet.size < 200) { skippedSet.add(why); raw.skipped.push(why); } return false; };
+const progress = (message, extra = {}) => process.stderr.write(`TS_PROGRESS ${JSON.stringify({ message, ...extra })}\n`);
+// The page or view being checked ("/projects/1 › Sources", its number and the total), and what's being clicked on it,
+// so the terminal and ts ui show the scan moving through a page with many controls.
+let checking = null;
+const report = step => progress(`Checking ${checking.page}`, { ...checking, step, states: raw.states.length, issues: issueCount });
+const shotKeys = new Map(); // issue key → screenshot file, so each failing element is photographed once
+let shots = 0, issueCount = 0;
+const layoutClicked = new Set();
+const dialogsSeen = new Set();
+
+// chrome or msedge (installed channels), or Playwright's own chromium, firefox or webkit. ts turns the keyboard and
+// tree checks off for firefox and webkit: they need the DevTools Protocol.
+const browserName = process.env.TEST_STUDIO_BROWSER;
+const headless = input.headless !== false;
+const browser = browserName === 'firefox' ? await firefox.launch({ headless })
+  : browserName === 'webkit' ? await webkit.launch({ headless })
+  : await chromium.launch({ headless, ...(browserName === 'chromium' ? {} : { channel: browserName || 'chrome' }) });
+let context, page, cdp, pending;
+
+async function startContext() {
+  if (context) await context.close().catch(() => { });
+  context = await browser.newContext({ viewport: VIEWPORT, ...(storageState ? { storageState } : {}) });
+  await context.addInitScript({ path: axePath });
+  await context.addInitScript({ content: INIT_SCRIPT });
+  // New tabs a click opens aren't followed; alert/confirm/prompt are dismissed, so "Are you sure?" cancels.
+  page = await context.newPage();
+  page.on('popup', p => p.close().catch(() => { }));
+  page.on('dialog', d => d.dismiss().catch(() => { }));
+  pending = trackRequests(page);
+  if (checks.tree) {
+    cdp = await context.newCDPSession(page);
+    await cdp.send('Accessibility.enable').catch(() => { });
+  }
+}
+
+const pathOf = u => new URL(u, base).pathname.replace(/\/+$/, '').toLowerCase();
+const relativePath = url => { try { const u = new URL(url); return u.origin === base.origin ? u.pathname + u.search : null; } catch { return null; } };
+const toSignIn = url => { try { const u = new URL(url); return u.origin !== base.origin || (signedIn && !!loginPath && u.pathname.toLowerCase().startsWith(loginPath.toLowerCase())); } catch { return true; } };
+const routeMatches = (pattern, path) => {
+  const trim = p => p.length > 1 ? p.replace(/\/+$/, '') : p;
+  return new RegExp('^' + trim(pattern).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i').test(trim(path));
+};
+const excluded = path => (input.exclude || []).some(p => routeMatches(p, path.split('?')[0]));
+
+async function settle() { await settlePage(page, pending).catch(() => { }); }
+
+/** Navigates and waits for the page to settle; null on success or the error. */
+async function open(url) {
+  try {
+    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (response && response.status() >= 400) return `HTTP ${response.status()}`;
+  } catch (e) { return plainError(e.message); }
+  await settle();
+  if (signedIn && toSignIn(page.url())) return 'redirected to sign-in; the saved session may have expired';
+  // Discovery saves the address a page ends up at, so landing elsewhere now means the app won't open it directly (some
+  // only show a page reached by clicking through). Checking where it went instead would report the wrong page.
+  if (pathOf(page.url()) !== pathOf(url)) return `it went to ${relativePath(page.url()) ?? page.url()} instead; the app may only open it from another page`;
+  return null;
+}
+
+const snapshot = () => page.ariaSnapshot({ mode: 'ai' }).catch(() => page.locator('body').ariaSnapshot().catch(() => ''));
+// Tells UI states apart, ignoring refs and states a click flips without changing what's on screen.
+const fingerprint = snap => createHash('sha1').update(snap.replace(/ \[(ref=[^\]]+|active|focused|checked(=[a-z]+)?|pressed(=[a-z]+)?|expanded|selected|cursor=[a-z]+)\]/g, '')).digest('hex');
+const showsSomething = () => page.evaluate(() => {
+  const banner = document.getElementById('blazor-error-ui');
+  return !!(document.body?.innerText || '').replace(banner?.innerText ?? '', '').trim();
+}).catch(() => false);
+
+/** Visible, enabled controls that act on the page itself, tagged data-ts-i; the key (role|name|nth) finds one again after a reload. */
+const candidates = () => page.evaluate(() => {
+  document.querySelectorAll('[data-ts-i]').forEach(e => e.removeAttribute('data-ts-i'));
+  const sel = 'button, input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], ' +
+    'summary, a[href], [role=button], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=switch], ' +
+    '[role=checkbox], [role=radio], [role=combobox], [aria-expanded], [aria-haspopup], [onclick]';
+  const counts = new Map(), out = [];
+  // One row stands for its table or list: the same control on every row opens the same kind of state, and clicking
+  // each would spend the page's click budget on repeats. In a table, grid or listbox the rows are records, so a row
+  // (an option) is clicked once and a control in a row once per place in it, whatever its name: "Edit Blue shirt" and
+  // "Edit Red hat" are one control. In a plain list the items may be different commands, so its key keeps the name.
+  const boxes = new Map(), rowSeen = new Set();
+  let i = 0;
+  for (const e of document.querySelectorAll(sel)) {
+    if (e.closest('[aria-hidden="true"], [inert]') || e.disabled || e.getAttribute('aria-disabled') === 'true') continue;
+    const r = e.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || getComputedStyle(e).visibility === 'hidden') continue;
+    if (e.tagName === 'A') {
+      // Links to other pages are discovery's job; here only in-page links and links acting as buttons.
+      const href = (e.getAttribute('href') || '').trim();
+      const inPage = href === '' || href.startsWith('#') || /^javascript:/i.test(href) || e.hasAttribute('aria-expanded') || e.hasAttribute('aria-haspopup') || e.hasAttribute('role');
+      if (!inPage || e.target === '_blank') continue;
+      // Skip links are the Tab walk's to check, and one kept off-screen until focused can't be clicked.
+      if (href.length > 1 && href.startsWith('#') && /skip|jump to|main content/i.test(e.textContent)) continue;
+    }
+    const label = e.labels && e.labels[0] ? e.labels[0].innerText : '';
+    const name = (e.getAttribute('aria-label') || label || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('name') || e.id || '')
+      .replace(/\s+/g, ' ').trim().slice(0, 60);
+    const role = e.getAttribute('role') || (e.tagName === 'A' ? 'link' : e.tagName === 'SUMMARY' ? 'disclosure'
+      : e.tagName === 'INPUT' ? (['checkbox', 'radio'].includes(e.type) ? e.type : 'button') : e.tagName === 'BUTTON' ? 'button' : e.tagName.toLowerCase());
+    const row = e.closest('tr, [role=row], li, [role=listitem], [role=option]');
+    const records = row?.closest('table, [role=grid], [role=table], [role=treegrid], [role=listbox]');
+    const box = records || row?.closest('ul, ol, [role=list]');
+    if (box) {
+      if (!boxes.has(box)) boxes.set(box, boxes.size);
+      // A header row's controls (sort buttons) are its own, not the records'.
+      const place = e === row ? 'row' : (row.closest('thead') || row.querySelector('th, [role=columnheader]') ? 'head ' : '') + Array.from(row.querySelectorAll(sel)).indexOf(e);
+      const rowKey = boxes.get(box) + '|' + role + '|' + (records ? place : name);
+      if (rowSeen.has(rowKey)) continue;
+      rowSeen.add(rowKey);
+    }
+    // A search form's button only shows results: a form with role=search, inside <search>, or sent with an explicit GET.
+    const searchForm = f => !!f && (f.getAttribute('role') === 'search' || !!f.closest('search, [role=search]') || (f.getAttribute('method') || '').toLowerCase() === 'get');
+    const submit = ((e.tagName === 'BUTTON' && e.type === 'submit' && !!e.form) || (e.tagName === 'INPUT' && ['submit', 'image'].includes(e.type))) && !searchForm(e.form);
+    const base = role + '|' + name, n = counts.get(base) || 0;
+    counts.set(base, n + 1);
+    e.setAttribute('data-ts-i', String(i));
+    out.push({ i: i++, key: base + '|' + n, role, name, submit,
+      layout: !!e.closest('header, nav, footer, [role=banner], [role=navigation], [role=contentinfo]') });
+  }
+  return out;
+}).catch(() => []);
+const stepOf = c => c.name ? `Click ${c.role} “${c.name}”` : `Click unnamed ${c.role}`;
+const untag = () => page.evaluate(() => document.querySelectorAll('[data-ts-i]').forEach(e => e.removeAttribute('data-ts-i'))).catch(() => { });
+
+function clickable(pagePath) {
+  return c => {
+    if (signOut.test(c.name)) return skip(`${stepOf(c)}: it would end the session`);
+    if (keepDestructiveGuard && looksDestructive(c.name)) return skip(`${stepOf(c)} on ${pagePath}: controls that look destructive are never clicked`);
+    // An option's name is a value to pick (a record's title), not an action: "Restore Agent" is a product.
+    if (!allowDataChanges && (c.submit || (c.role !== 'option' && mayChangeData(c.name)))) return skip(`${stepOf(c)} on ${pagePath}: the scan is read-only for this app`);
+    // Header, navigation and footer controls repeat on every page; click them on the first page only.
+    if (c.layout) { if (layoutClicked.has(c.key)) return false; layoutClicked.add(c.key); }
+    return true;
+  };
+}
+
+// The control the last click() was on: whether it takes focus, its selector and markup.
+let lastClicked = null;
+const focusOnPage = () => page.evaluate(() => { const a = document.activeElement; return !a || a === document.body || a === document.documentElement; }).catch(() => false);
+
+/** Finds the control again by key and clicks it; null on success or the error. */
+async function click(candidate) {
+  const current = (await candidates()).find(c => c.key === candidate.key);
+  if (!current) return 'no longer on the page';
+  const control = page.locator(`[data-ts-i="${current.i}"]`);
+  // For the focus check after the click: a control that takes focus should keep it, or hand it on.
+  lastClicked = await control.evaluate(e => ({ focusable: e.tabIndex >= 0 && !e.disabled, sel: window.__ts.cssPath(e), html: window.__ts.html(e),
+    href: e.tagName === 'A' ? e.getAttribute('href') : null })).catch(() => null);
+  try { await control.click({ timeout: 5000 }); return null; }
+  catch (e) { return plainError(e.message); }
+}
+
+async function replay(steps) {
+  for (const s of steps) { if (await click(s)) return false; await settle(); }
+  return true;
+}
+
+// As ScanAssembler.IssueKey: an element in a row is one issue for its place on every row, and generated GUIDs don't
+// make markup differ.
+const tableRow = /\b(tr|[a-z][a-z0-9-]*\[role=(?:row|option)\]):nth-of-type\(\d+\)/g;
+const issueKey = (id, n, at = n.key ?? n.target) => at.match(tableRow) ? id + '\n' + at.replace(tableRow, '$1')
+  : id + '\n' + at + '\n' + n.html.replace(/\s+/g, ' ').trim().replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '');
+
+/** Highlights and photographs each failing element the first time it's seen, setting node.shot. */
+async function photograph(results) {
+  let taken = 0;
+  for (const r of results.filter(r => !r.review)) {
+    for (const n of r.nodes) {
+      const key = issueKey(r.id, n);
+      if (shotKeys.has(key)) { n.shot = shotKeys.get(key); continue; }
+      shotKeys.set(key, null);
+      issueCount++;
+      if (shots >= MAX_SHOTS || taken >= MAX_SHOTS_PER_STATE) continue;
+      const clip = await highlight(page, n.target).catch(() => null);
+      if (!clip) continue;
+      const file = `issue-${String(++shots).padStart(3, '0')}.jpg`;
+      try { await page.screenshot({ path: join(outDir, file), type: 'jpeg', quality: 70, clip }); n.shot = file; shotKeys.set(key, file); taken++; }
+      catch { shots--; }
+    }
+  }
+  await clearHighlight(page);
+}
+
+// Ids a framework makes anew on each render (SP3-hCloswqqaU, then SP3-uMqwRKSfMU), learned by loading each page twice
+// and comparing the id at each place: their shape, the part both share and the length of the rest ("SP3-", 10),
+// handed to the page as window.__tsShapes so selectors and markup leave such ids out (generated() in INIT_SCRIPT).
+const idShapes = new Map();
+const idsByPlace = () => page.evaluate(() => Object.fromEntries(Array.from(document.querySelectorAll('[id]'), e => [window.__ts.cssPath(e, false), e.id]))).catch(() => ({}));
+async function learnIdShapes(reload) {
+  const before = await idsByPlace();
+  if (await reload()) return;
+  const after = await idsByPlace();
+  for (const [place, a] of Object.entries(before)) {
+    const b = after[place];
+    if (!b || a === b || a.length !== b.length) continue;
+    let p = 0;
+    while (p < a.length && a[p] === b[p]) p++;
+    if (a.length - p >= 6) idShapes.set(a.slice(0, p) + '|' + (a.length - p), [a.slice(0, p), a.length - p]);
+  }
+}
+const shareIdShapes = () => page.evaluate(shapes => { window.__tsShapes = shapes; }, [...idShapes.values()]).catch(() => { });
+
+/** Checks the current state with axe, the clickable-area checks and (if on) the tree, and records it. */
+async function capture(pagePath, title, steps, url, snap, events = []) {
+  await untag();
+  await shareIdShapes();
+  const id = raw.states.length + 1;
+  const n3 = String(id).padStart(3, '0');
+  const state = { id, pagePath, pageTitle: title, url, steps, snapshotFile: `state-${n3}.yml`, treeFile: null, tabOrderFile: null, events, results: [], passes: [], checked: [] };
+  writeFileSync(join(outDir, state.snapshotFile), snap);
+  raw.states.push(state);
+
+  const axe = await runAxe(page, AXE_TAGS);
+  if (axe.missing) throw new Error('axe-core didn\'t load into the page. Run npm install in the workspace.');
+  raw.axeVersion = axe.version;
+  state.results.push(...axe.results);
+  state.passes = axe.passes;
+  state.results.push(...await runScannerChecks(page).catch(() => []));
+  if (checks.tree) {
+    try { const tree = await axTree(cdp); state.treeFile = `tree-${n3}.json`; writeFileSync(join(outDir, state.treeFile), JSON.stringify(tree)); }
+    catch (e) { process.stderr.write(`tree of ${pagePath} failed: ${plainError(e.message)}\n`); }
+  }
+  await addKeys(state.results);
+  await photograph(state.results);
+  return state;
+}
+
+/** Adds the app's own findings to a state and photographs the new ones. */
+async function addFindings(state, findings) {
+  const results = toResults(findings);
+  state.results.push(...results);
+  await addKeys(results);
+  await photograph(results);
+}
+
+/**
+ * Gives each failing element a key that ignores hidden elements before it (closed dialogs some apps leave in the page
+ * shift every position after them): node.key, set only where it differs from the selector. ScanAssembler.IssueKey
+ * prefers it, so the same element is one issue in every state; the selector stays the one shown and used.
+ */
+async function addKeys(results) {
+  const nodes = results.flatMap(r => r.nodes).filter(n => !/ >>> | \| /.test(n.target));
+  if (!nodes.length) return;
+  const keys = await page.evaluate(targets => targets.map(t => {
+    try { const e = document.querySelector(t); return e ? window.__ts.cssPath(e, true, true) : null; } catch { return null; }
+  }), nodes.map(n => n.target)).catch(() => []);
+  nodes.forEach((n, i) => { if (keys[i] && keys[i] !== n.target) n.key = keys[i]; });
+}
+
+/** The UI check: the page at 1280 px, 320 px, 640 px and with text spacing, each with its issues boxed on a screenshot. */
+async function uiCheck(state) {
+  const findings = [];
+  const shoot = async (variant, items) => {
+    const numbered = items.filter(x => x.rect).map((x, i) => ({ ...x, n: i + 1 }));
+    let file = null;
+    if (numbered.length) {
+      const remove = await drawOverlay(page, numbered);
+      file = `ui-${String(state.id).padStart(3, '0')}-${variant}.jpg`;
+      try { await page.screenshot({ path: join(outDir, file), type: 'jpeg', quality: 60, fullPage: true }); } catch { file = null; }
+      await remove();
+    }
+    raw.uiChecks.push({ pagePath: state.pagePath, variant, screenshotFile: file, items: numbered.map(x => ({ n: x.n, ruleId: x.ruleId, target: x.target, summary: x.summary })) });
+  };
+  const tag = (list, ruleId) => list.map(x => ({ ...x, ruleId }));
+
+  // 1280 px, as loaded: cut-off, overlapping and over-long text, plus axe's contrast and target-size failures.
+  const desktop = await textCheck(page, { lineLength: true });
+  const baseline = [...tag(desktop.clipped, 'ts-text-clipped'), ...tag(desktop.overlap, 'ts-text-overlap'), ...tag(desktop.long, 'ts-line-length')];
+  const known = new Set([...desktop.clipped, ...desktop.overlap].map(x => x.target));
+  const axeItems = state.results.filter(r => !r.review && ['color-contrast', 'target-size'].includes(r.id)).flatMap(r => r.nodes.map(n => ({ ruleId: r.id, target: n.target, summary: n.summary })));
+  const axeRects = await rectsFor(page, axeItems.map(x => x.target)).catch(() => []);
+  await shoot('desktop', [...baseline, ...axeItems.map((x, i) => ({ ...x, rect: axeRects[i] }))]);
+  findings.push(...baseline.map(x => ({ id: x.ruleId, review: false, target: x.target, html: x.html, summary: x.summary })));
+
+  // The same page re-laid out: only what's newly wrong there is reported under that variant's rule. An element is
+  // reported once, under the first variant it fails in: a cell cut off at 640 px is cut off at 320 px too.
+  const variant = async (name, ruleId, setup, teardown, extra) => {
+    await setup();
+    await page.waitForTimeout(300);
+    await settle();
+    const t = await textCheck(page);
+    const items = [...tag([...t.clipped, ...t.overlap].filter(x => !known.has(x.target)), ruleId), ...(extra ? tag(await extra(), ruleId) : [])];
+    items.forEach(x => known.add(x.target));
+    await shoot(name, items);
+    findings.push(...items.map(x => ({ id: ruleId, review: false, target: x.target, html: x.html, summary: `${name === 'spacing' ? 'With text spacing increased' : `At ${name === 'reflow' ? 320 : 640} px wide`}: ${x.summary}` })));
+    await teardown();
+    await page.waitForTimeout(200);
+  };
+  // 200% before 400%: text cut off at both is reported under 1.4.4, where it first goes wrong.
+  await variant('zoom', 'ts-resize-text', () => page.setViewportSize({ width: 640, height: 400 }), () => page.setViewportSize(VIEWPORT));
+  await variant('reflow', 'ts-reflow', () => page.setViewportSize({ width: 320, height: 640 }), () => page.setViewportSize(VIEWPORT), () => reflowCheck(page));
+  await variant('spacing', 'ts-text-spacing',
+    () => page.addStyleTag({ content: SPACING_CSS }).then(h => h.evaluate(e => e.id = '__ts_spacing')),
+    () => page.evaluate(() => document.getElementById('__ts_spacing')?.remove()));
+  state.checked.push('ui-check');
+  await addFindings(state, findings);
+}
+
+/** Tab walk on the page as loaded, with each stop's accessibility node for the screen reader's Tab order. */
+async function keyboard(state) {
+  const order = [];
+  let walk;
+  try { walk = await tabWalk(page, checks.tree ? async () => { const n = await focusedAxNode(cdp).catch(() => null); if (n) order.push(n); } : null); }
+  catch (e) { process.stderr.write(`keyboard check on ${state.pagePath} failed: ${plainError(e.message)}\n`); return; }
+  if (walk.complete) state.checked.push('keyboard');
+  if (order.length) { state.tabOrderFile = `tab-${String(state.id).padStart(3, '0')}.json`; writeFileSync(join(outDir, state.tabOrderFile), JSON.stringify(order)); }
+  await addFindings(state, analyzeWalk(walk));
+}
+
+async function scanPage(target) {
+  const url = new URL(target.path, base).toString();
+  // A view (a section of a page opened by clicking) is labelled with its page: "/projects/1 › Sources".
+  const where = target.view ? `${target.path} › ${target.view}` : target.path;
+  // A view reached by typing (a message sent in a chat box) changes data to open.
+  if (!allowDataChanges && changesData(target.steps?.clicks)) { skip(`${where}: opening it changes data, and the scan is read-only for this app`); return; }
+  // Opens the page by URL or, for a view or a page the app won't open by URL, by the clicks discovery recorded.
+  const reach = async () => {
+    const direct = target.view ? 'it is a view of the page' : await open(url);
+    if (!direct || !target.steps) return direct;
+    const error = await open(new URL(target.steps.from, base).toString());
+    if (error) return `${direct}; opening ${target.steps.from} to click through failed too (${error})`;
+    const clickError = await replaySteps(page, target.steps.clicks, settle);
+    if (clickError) return `clicking through from ${target.steps.from} failed (${clickError})`;
+    if (!target.view && pathOf(page.url()) !== pathOf(url)) return `clicking through from ${target.steps.from} went to ${relativePath(page.url()) ?? page.url()} instead`;
+    return null;
+  };
+  const error = await reach();
+  if (error) { skip(`${where}: couldn't open it (${error})`); return; }
+  if (!await showsSomething()) {
+    // Blazor WebAssembly downloads its runtime with the DOM quiet, so the settle alone can return on the empty shell.
+    await page.waitForFunction(() => !!(document.body?.innerText || '').trim(), null, { timeout: 10000 }).catch(() => { });
+    await settle();
+    if (!await showsSomething()) { skip(`${where}: it showed nothing a user could read or use (still loading, or it needs sign-in)`); return; }
+  }
+  // Opened again to learn which ids change from one render to the next; the second load is the one checked.
+  let again = null;
+  await learnIdShapes(async () => {
+    again = await reach();
+    if (!again && !await showsSomething()) await page.waitForFunction(() => !!(document.body?.innerText || '').trim(), null, { timeout: 10000 }).catch(() => { });
+    return again;
+  });
+  if (again) { skip(`${where}: couldn't open it a second time (${again})`); return; }
+  // A view opened by clicking (a side menu's section): focus should stay on the control or move to what it showed.
+  const opener = target.view && target.steps?.clicks?.at(-1);
+  const viewFocus = opener && opener.fill == null && await focusOnPage()
+    ? await stepLocator(page, opener).evaluate(e => e.tabIndex >= 0 && !e.closest('dialog, [role=dialog], [role=alertdialog]') ? { sel: window.__ts.cssPath(e), html: window.__ts.html(e) } : null, null, { timeout: 2000 }).catch(() => null)
+    : null;
+  // The link that opened it is a placeholder when its href names another address, or none ("#", "javascript:"), yet the
+  // click kept the browser on this page.
+  const placeholder = opener && opener.fill == null
+    ? await stepLocator(page, opener).evaluate((e, here) => {
+      if (e.tagName !== 'A' || !e.hasAttribute('href')) return null;
+      const raw = e.getAttribute('href').trim(), none = raw === '' || raw === '#' || /^javascript:/i.test(raw);
+      const path = u => new URL(u).pathname.replace(/\/+$/, '').toLowerCase();
+      if (!none && path(e.href) === path(here)) return null;
+      return { sel: window.__ts.cssPath(e), html: window.__ts.html(e), raw, path: none ? null : new URL(e.href).pathname };
+    }, page.url(), { timeout: 2000 }).catch(() => null)
+    : null;
+  // Its heading: a view (not a dialog, which has its own name) with no heading in the main content but the page's H1.
+  const viewHeading = target.view && await page.evaluate(() => {
+    if (Array.from(document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')).some(d => d.checkVisibility())) return null;
+    const main = document.querySelector('main, [role=main]') || document.body;
+    const own = Array.from(main.querySelectorAll('h2, h3, h4, h5, h6, [role=heading]:not([aria-level="1"])')).filter(window.__ts.visible);
+    return own.length ? null : { sel: window.__ts.cssPath(main), html: window.__ts.html(main).slice(0, 120) };
+  }).catch(() => null);
+  await readLive(page); // what the page put in live regions while loading isn't announced
+  const initialSnap = await snapshot();
+  const initialPrint = fingerprint(initialSnap);
+  const prints = new Set([initialPrint]);
+  const loaded = await capture(where, target.title || await page.title(), target.view ? target.steps.clicks.map(describeStep) : [], page.url(), initialSnap);
+  if (viewFocus) await addFindings(loaded, [{ id: 'ts-focus-lost', review: false, target: viewFocus.sel, html: viewFocus.html,
+    summary: `After ${describeStep(opener).replace(/^Click/, 'clicking')}, the page showed “${target.view}” and focus went to the page itself.` }]);
+  if (placeholder) await addFindings(loaded, [{ id: 'ts-placeholder-link', review: false, target: placeholder.sel, html: placeholder.html,
+    summary: placeholder.path
+      ? `Its href goes to ${placeholder.path}, but clicking it showed “${target.view}” on this page instead.`
+      : `Its href is "${placeholder.raw}", but clicking it showed “${target.view}”: it acts as a button.` }]);
+  if (viewHeading) await addFindings(loaded, [{ id: 'ts-view-heading', review: false, target: viewHeading.sel, html: viewHeading.html,
+    summary: 'The section shown has no heading of its own: the main content\'s only heading is the page\'s.' }]);
+
+  // A stop ends the page at the next step, keeping the states found so far, rather than after every click is tried.
+  if (checks.uiCheck && !stopRequested) await uiCheck(loaded).catch(e => process.stderr.write(`UI check on ${where} failed: ${plainError(e.message)}\n`));
+  if (checks.keyboard && !stopRequested) await keyboard(loaded);
+  if (!checks.crawl || stopRequested) return;
+
+  let dirty = checks.keyboard || checks.uiCheck; // focus moved, the viewport changed, or the skip link was followed
+  const initial = await candidates();
+  const initialKeys = new Set(initial.map(c => c.key));
+  const queue = initial.filter(clickable(where)).map(c => [c]);
+
+  while (queue.length && !stopRequested) {
+    const path = queue.shift();
+    if (dirty || path.length > 1) {
+      if (await reach()) return;
+      dirty = path.length > 1;
+      if (!await replay(path.slice(0, -1))) continue;
+    }
+    await readLive(page);
+    const last = path.at(-1);
+    raw.interactions++;
+    report(stepOf(last));
+    const steps = path.map(stepOf);
+    const clickError = await click(last);
+    if (clickError) { process.stderr.write(`${where}: ${stepOf(last)}: couldn't click (${clickError})\n`); continue; }
+    await settle();
+
+    const location = page.url();
+    const landed = relativePath(location);
+    if (landed === null || (signedIn && toSignIn(location))) {
+      // Left the app, or the click ended the session: note it and carry on in a fresh signed-in browser.
+      skip(`${stepOf(last)} on ${where}: it leaves the app or ends the session`);
+      await startContext();
+      dirty = true;
+      continue;
+    }
+    if (excluded(landed)) { skip(`${stepOf(last)} on ${where}: it opens ${landed}, which is excluded`); dirty = true; continue; }
+    // Read before anything else runs on the page; counted only if the click changed what's shown on this page.
+    const focusLost = !!lastClicked?.focusable && await focusOnPage();
+
+    const snap = await snapshot();
+    const print = fingerprint(snap);
+    if (prints.has(print)) { dirty = print !== initialPrint; continue; } // a state this page already reached
+    prints.add(print);
+    dirty = true;
+    const events = (await readLive(page)).map(l => ({ type: 'live', text: l.text, detail: l.politeness }));
+    const navigated = landed.split('?')[0].toLowerCase() !== target.path.split('?')[0].toLowerCase();
+    const dialog = !navigated && /^\s*- (dialog|alertdialog)\b/m.test(snap);
+    // A click that went to another page (a submitted form, say) is that page's state, reached from this one.
+    const state = navigated
+      ? await capture(landed, await page.title(), [...steps.slice(0, -1), `${steps.at(-1)} on ${where}`], location, snap, events)
+      : await capture(where, target.title, steps, location, snap, events);
+    // A link with no address ("#", "javascript:") that changed the page is a button in a link's clothing.
+    const href = (lastClicked?.href ?? '').trim();
+    if (!navigated && lastClicked?.href != null && (href === '' || href === '#' || /^javascript:/i.test(href)))
+      await addFindings(state, [{ id: 'ts-placeholder-link', review: false, target: lastClicked.sel, html: lastClicked.html,
+        summary: `Its href is "${href}", but ${steps.at(-1).replace(/^Click/, 'clicking')} changed this page: it acts as a button.` }]);
+    // A dialog's focus is the dialog check's (focus into it, back on Escape).
+    if (focusLost && !navigated && !dialog)
+      await addFindings(state, [{ id: 'ts-focus-lost', review: false, target: lastClicked.sel, html: lastClicked.html,
+        summary: `After ${steps.at(-1).replace(/^Click/, 'clicking')}, the page changed and focus went to the page itself.` }]);
+
+    if (!navigated && path.length < MAX_DEPTH)
+      // Never the same control twice in one path: a dialog's Close then its opener again is a loop, not a new state, and
+      // a page that changes a little each time (a closed dialog left in the DOM) would otherwise run to MAX_DEPTH.
+      for (const next of (await candidates()).filter(c => !initialKeys.has(c.key)).filter(clickable(where)))
+        if (!path.some(p => p.role === next.role && p.name === next.name)) queue.push([...path, next]);
+    // After queueing what's inside it: the check presses Escape, which may close the dialog.
+    if (dialog && checks.keyboard) {
+      const d = await dialogCheck(page).catch(() => null);
+      if (d) {
+        state.events.push({ type: 'dialog', text: d.name || '' });
+        if (!dialogsSeen.has(state.pagePath + '\n' + d.sel)) { dialogsSeen.add(state.pagePath + '\n' + d.sel); await addFindings(state, analyzeDialog(d)); }
+      }
+    }
+  }
+}
+
+let exitCode = 0;
+try {
+  await startContext();
+  for (let i = 0; i < targets.length; i++) {
+    if (stopRequested) { raw.stopped = true; break; }
+    const label = targets[i].view ? `${targets[i].path} › ${targets[i].view}` : targets[i].path;
+    checking = { page: label, index: i + 1, total: targets.length };
+    report(null);
+    try { await scanPage(targets[i]); }
+    catch (e) {
+      // The browser closing ends the scan; anything else costs only this page.
+      if (!browser.isConnected()) throw e;
+      skip(`${targets[i].path}: the check failed (${plainError(e.message)})`);
+      await startContext();
+    }
+  }
+  if (stopRequested) raw.stopped = true; // a stop during the last page cut it short too
+} catch (e) {
+  process.stderr.write(`Scan failed: ${plainError(e.message)}\n`);
+  exitCode = 1;
+} finally {
+  writeFileSync(join(outDir, 'raw.json'), JSON.stringify(raw));
+  await browser.close().catch(() => { });
+  process.stdin.destroy();
+}
+process.stdout.write(JSON.stringify({ states: raw.states.length, issues: issueCount, stopped: raw.stopped }) + '\n');
+process.exit(exitCode);

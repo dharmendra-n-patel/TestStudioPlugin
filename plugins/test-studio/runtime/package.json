@@ -1,0 +1,9 @@
+{
+  "name": "test-studio-runtime",
+  "private": true,
+  "description": "Test Studio's browser scripts for the test-studio Claude Code plugin. Installed on first use by lib/runtime.mjs.",
+  "dependencies": {
+    "@playwright/test": "1.63.0",
+    "axe-core": "4.13.0"
+  }
+}

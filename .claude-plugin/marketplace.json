@@ -1,0 +1,12 @@
+{
+  "name": "test-studio",
+  "owner": { "name": "Patel, Dharmendra N" },
+  "description": "Test Studio for Claude Code: discovery and accessibility scans of running web apps.",
+  "plugins": [
+    {
+      "name": "test-studio",
+      "source": "./plugins/test-studio",
+      "description": "Test Studio's page discovery and accessibility scans for a running web app, as Claude Code skills."
+    }
+  ]
+}
