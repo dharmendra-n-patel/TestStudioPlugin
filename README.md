@@ -68,6 +68,8 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 | "Deep scan of the app" | `deep` depth: a screenshot of every failing element. |
 | "What's new since the last scan?" | Compares with the last comparable scan: new issues, and issues no longer found. |
 | "Fix the top issues" | Finds each issue's source, fixes it, and rescans only the pages involved. |
+| "Yes, that's a false positive" | Confirms a likely false positive (see below): it becomes a mark. |
+| "No, that one's real" | Puts a likely false positive back among the failures. |
 | "That one's a false positive: …" | Marks the issue as a false positive, with your reason, in `.teststudio/marks/`. |
 | "That's by design: …" | Marks the issue as real but accepted, with your reason. |
 | "List the marks", "remove the mark on …" | Shows the marks, or takes one back. |
@@ -77,6 +79,17 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 
 Marks don't count as failures, and the report lists them with their reason. Commit `.teststudio/marks/` so they're
 reviewed and apply to everyone's scans.
+
+### Likely false positives
+
+After a scan, Claude checks each failing issue against the app's source. When the source shows the rule doesn't
+apply (a data table that may scroll sideways, a decorative image, a "clickable" element that only passes the click to
+a real button), Claude records it as a likely false positive, with the reason and the file. The report is written
+again with these in their own section, labelled as the LLM's judgment that nobody has confirmed, and not counted as
+failures or in the WCAG criteria. The scan itself doesn't change, so comparisons with other scans don't either.
+
+Claude then asks you about each one. Confirm it, and it becomes a mark. Reject it, and it counts again. Likely false
+positives belong to one scan and stay local; a new scan is checked afresh.
 
 ### Scan depths
 
@@ -129,7 +142,9 @@ node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<r
 - Give `--page` without its leading slash. Git Bash on Windows turns an argument that starts with `/` into a
   Windows path.
 - `mark.mjs` takes the issue's `rule` and `target` from the scan's `summary.json`. It also takes `--list`, and
-  `--remove` with `--rule` and `--target`.
+  `--remove` with `--rule` and `--target`. A mark rewrites the latest scan's report.
+- `review.mjs` records a likely false positive for the latest scan (or `--scan=<id>`) and rewrites its report:
+  `--rule`, `--target`, `--reason` and `--source=<file:line>`. `--withdraw` takes one back, and `--list` shows them.
 - Ctrl+C stops a scan or discovery after the current page and keeps what it has so far.
 - In a pipeline, set `TS_SESSION_FILE` to a session file kept as a pipeline secret, outside the repo. Scans and
   discovery use it instead of a saved sign-in.

@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { build, classify, compare } from './assemble.mjs';
-import { render } from './report.mjs';
+import { writeReport } from './report.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
 const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, keepsRoute, lockRepo, ensureAnswering } = await import(new URL('repo.mjs', runtime));
@@ -160,10 +160,12 @@ await run(async () => {
     })),
     advisory: advisory.map(i => ({ rule: i.ruleId, help: rule.get(i.ruleId).help, impact: i.impact, target: i.target, pages: i.occurrences.map(o => o.pagePath) })),
     review: review.map(i => ({ rule: i.ruleId, help: rule.get(i.ruleId).help, target: i.target, why: i.failureSummary, pages: i.occurrences.map(o => o.pagePath) })),
+    // The LLM's likely false positives, from its check of the source (review.mjs). None yet.
+    likelyFalsePositives: [],
     noLongerFound: (change?.noLongerFound ?? []).map(i => ({ rule: i.ruleId, target: i.target, pages: i.occurrences.map(o => o.pagePath) })),
   };
   writeJson(join(outDir, 'summary.json'), summary);
-  writeFileSync(join(outDir, 'report.html'), render(scan, marks, outDir, 'Test Studio ts-scan skill'));
+  writeReport(repo, outDir);
 
   // Keep the newest few.
   for (const d of readdirSync(scansDir).sort().reverse().slice(KEEP)) rmSync(join(scansDir, d), { recursive: true, force: true });

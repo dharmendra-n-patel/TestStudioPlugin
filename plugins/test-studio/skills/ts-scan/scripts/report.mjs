@@ -1,7 +1,7 @@
 // The HTML report of an unreviewed local scan: fills the report template (report/a11y-report.html) with the scan as
 // JSON.
 // One self-contained page, screenshots inlined. The page renders everything from the data block.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { countsAgainst, criteriaFromTags, markKey } from './assemble.mjs';
 
@@ -16,16 +16,27 @@ const level = tags => tags.includes('wcag2a') || tags.includes('wcag21a') ? 'A'
   : tags.includes('wcag22a') || tags.includes('wcag22aa') ? '2.2 AA' : 'Best practice';
 const label = steps => !steps.length ? 'As loaded' : 'After ' + steps.map(s => s[0].toLowerCase() + s.slice(1)).join(', then ');
 
-/** The report's HTML for a scan (assemble.mjs's shape) in `dir`, with the repo's marks applied. */
-export function render(scan, marks, dir, tool) {
+/**
+ * The report's HTML for a scan (assemble.mjs's shape) in `dir`, with the repo's marks applied and the LLM's likely
+ * false positives (review.json's items: rule, target, reason, source) listed apart. A mark wins over a likely one.
+ */
+export function render(scan, marks, dir, tool, likely = []) {
   const byKey = new Map(marks.map(m => [markKey(m.ruleId, m.selector), m]));
   const markOf = i => byKey.get(markKey(i.ruleId, i.target));
+  const likelyByKey = new Map(likely.map(l => [markKey(l.rule, l.target), l]));
+  const likelyOf = i => !markOf(i) && likelyByKey.get(markKey(i.ruleId, i.target));
   const asIssue = i => ({ ...i, impact: cap(i.impact) });
   const rules = scan.rules.map(r => ({ ...r, impact: cap(r.impact), criteria: criteriaFromTags(r.tags), level: level(r.tags), aiWhy: null, aiFix: null }));
-  const issues = scan.issues.filter(i => !markOf(i)), review = scan.review.filter(i => !markOf(i));
-  const marked = [...scan.issues.map(i => [i, false]), ...scan.review.map(i => [i, true])].filter(([i]) => markOf(i)).map(([i, needsReview]) => {
+  const counted = i => !markOf(i) && !likelyOf(i);
+  const issues = scan.issues.filter(counted), review = scan.review.filter(counted);
+  const all = [...scan.issues.map(i => [i, false]), ...scan.review.map(i => [i, true])];
+  const marked = all.filter(([i]) => markOf(i)).map(([i, needsReview]) => {
     const m = markOf(i);
     return { issue: asIssue(i), needsReview, kind: m.kind, kindLabel: m.kind === 'FalsePositive' ? 'False positive' : 'By design', note: m.note ?? null, markedBy: null };
+  });
+  const likelyList = all.filter(([i]) => likelyOf(i)).map(([i, needsReview]) => {
+    const l = likelyOf(i);
+    return { issue: asIssue(i), needsReview, reason: l.reason, source: l.source ?? null };
   });
 
   // Each criterion: failed by a rule mapped to it, needs review, no automated failures, or only a person can check.
@@ -43,7 +54,7 @@ export function render(scan, marks, dir, tool) {
 
   const data = {
     scan: {
-      ...scan, summary: null, issues: issues.map(asIssue), review: review.map(asIssue), marked, rules,
+      ...scan, summary: null, issues: issues.map(asIssue), review: review.map(asIssue), marked, likely: likelyList, rules,
       states: scan.states.map(s => ({ ...s, label: label(s.steps) })),
     },
     criteria,
@@ -58,4 +69,14 @@ export function render(scan, marks, dir, tool) {
   // As the C# serializer does: <, > and & escaped, so nothing in the data can close the script block.
   const json = JSON.stringify(data).replace(/</g, '\\u003C').replace(/>/g, '\\u003E').replace(/&/g, '\\u0026');
   return template().replace('/*DATA*/null', () => json);
+}
+
+/** Writes `outDir`/report.html from its scan.json, the repo's marks and the LLM's review.json, when there is one. */
+export function writeReport(repo, outDir) {
+  const read = file => JSON.parse(readFileSync(file, 'utf8'));
+  const marksDir = join(repo, '.teststudio', 'marks');
+  const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => read(join(marksDir, f))) : [];
+  const reviewFile = join(outDir, 'review.json');
+  const likely = existsSync(reviewFile) ? read(reviewFile).items ?? [] : [];
+  writeFileSync(join(outDir, 'report.html'), render(read(join(outDir, 'scan.json')), marks, outDir, 'Test Studio ts-scan skill', likely));
 }

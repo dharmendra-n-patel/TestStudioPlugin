@@ -378,6 +378,14 @@
       <table><thead><tr><th scope="col">Result</th><th scope="col">Mark</th><th scope="col">Reviewer and reason</th></tr></thead><tbody>${markRows}</tbody></table>`]);
   }
 
+  // Results the LLM judged false positives from the app's source, which nobody has confirmed: listed, not counted.
+  if (S.likely && S.likely.length) {
+    const likelyRows = S.likely.map(l => `<tr><td>${esc(rules[l.issue.ruleId] ? rules[l.issue.ruleId].help : l.issue.ruleId)}<div class="mono count">${esc(l.issue.target)}</div><div class="count">${esc(l.issue.occurrences[0].pagePath)}${l.needsReview ? ' · was to review by hand' : ''}</div></td>
+      <td>${esc(l.reason)}</td><td class="mono">${esc(l.source || '')}</td></tr>`).join('');
+    sections.push(['likely', 'Likely false positives', `<h2>Likely false positives <span class="ai" title="Judged by the LLM from the app's source; not confirmed by a person">LLM, not confirmed</span></h2><p class="sub">The LLM checked ${plural(S.likely.length, 'result')} against the app's source and judged each one a false positive, for the reason given. Nobody has confirmed them yet. They are not counted in the issues above or as failures in the WCAG criteria; one a person finds real goes back into the issues.</p>
+      <table><thead><tr><th scope="col">Result</th><th scope="col">Why it looks like a false positive</th><th scope="col">Source</th></tr></thead><tbody>${likelyRows}</tbody></table>`]);
+  }
+
   sections.push(['method', 'Method and limits', `<div class="method"><h2>Method and limits</h2>
     <p>Test Studio opened each page discovered on the live app in ${esc(browser)} and ran axe-core ${esc(S.axeVersion)} with the WCAG 2.0, 2.1 and 2.2 A/AA rules and best practices.
     It then clicked every control that acts on the page itself (buttons, disclosures, tabs, menus, dialog triggers, checkboxes${S.mode === 'Read-only' ? '' : ', and submit buttons'}), up to two clicks deep,

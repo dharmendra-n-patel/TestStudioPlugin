@@ -9,7 +9,8 @@ Runs Test Studio's accessibility scan (axe-core plus its own keyboard, UI and cl
 `.teststudio/pages.json`, then helps the user act on the result.
 
 **The scan itself is a script, not you.** The same pages must give the same issues every time, or "new" and "no longer
-found" mean nothing. Your job is to run the script, read its summary, explain it and help fix it.
+found" mean nothing. Your job is to run the script, read its summary, check its issues against the source, explain
+it and help fix it.
 
 ## Rules
 
@@ -21,8 +22,9 @@ found" mean nothing. Your job is to run the script, read its summary, explain it
 - **Sign-in is the ts-auth skill's job.** The scan uses the saved sign-in by itself (or `TS_SESSION_FILE` in
   pipelines). Never read, print or copy a session file, and never handle credentials.
 - **Don't edit `teststudio.json`, `pages.json` or `marks/`** unless the user asks. Marks are written only by
-  `scripts/mark.mjs`, never by hand. Asking to exclude a route from
-  scans counts as asking to change `excludeRoutes`.
+  `scripts/mark.mjs`, never by hand. Asking to exclude a route from scans counts as asking to change `excludeRoutes`.
+- **A likely false positive is your judgment, not a fact.** Call it "likely a false positive" until the user
+  confirms it, and only a confirmed one becomes a mark.
 
 ## Steps
 
@@ -69,23 +71,45 @@ found" mean nothing. Your job is to run the script, read its summary, explain it
    - `signedIn: false` means the scan ran signed out. If any page in `skipped` says "redirected to sign-in", or the
      app obviously needs sign-in, say the result covers only the public pages. Offer to sign in (the ts-auth skill),
      then run discovery again and rescan.
-4. **Report in a few lines.**
+4. **Check the issues against the source** before reporting. For each failing issue (and each to review, when the
+   source settles it), find the code behind it from its `target` and `html`, and decide whether the failure really
+   applies.
+   - It's likely a false positive only when the source shows the rule doesn't apply to that element: what it is or
+     does, or a WCAG exception (a data table may scroll sideways at 320 px; a decorative image has empty alt), or a
+     check that misread it (a "clickable" `div` that only passes a click on to a real button inside it).
+   - Not a false positive: an issue that's minor, hard to fix, in a library component, or one you'd need to see the
+     page to judge. When unsure, leave it counted.
+   - Record each one; the report is written again with it listed apart:
+
+     ```bash
+     node "${CLAUDE_SKILL_DIR}/scripts/review.mjs" --repo=<repo root> --rule=<rule> --target=<target> --reason="<what in the source shows it>" --source=<file:line>
+     ```
+
+     The reason is one sentence naming the evidence. The report lists these under "Likely false positives", labelled
+     as the LLM's judgment that nobody has confirmed, and doesn't count them as failures or in the WCAG criteria.
+     `summary.json` lists them as `likelyFalsePositives`; `counts` stay the scan's own.
+   - `--withdraw` (with `--rule` and `--target`) puts one back, and `--list` shows them. They belong to that scan
+     only: a new scan starts with none, and you check it again.
+5. **Report in a few lines.**
    - Pages, views and UI states checked.
-   - Failures by impact.
+   - Failures by impact. When some look like false positives, say how many of the failures those are, and that the
+     report lists them apart, unconfirmed.
    - What's new and what's no longer found.
    - The three to five issues worth fixing first. Pick by impact, then by how many pages share the issue: a shared
      header issue is one fix for many pages.
    - Where the HTML report is (`report` in the summary): Test Studio's own report page, self-contained, to open
      in a browser or share. It's marked as an unreviewed scan; don't describe it as an assessment or audit.
-   - Then offer to fix them.
-5. **Fixing**, when the user says yes:
+   - The likely false positives, each with its reason, and ask the user to confirm or reject them (step 7).
+   - Then offer to fix the rest.
+6. **Fixing**, when the user says yes:
    - Find the source behind each issue from its `target` (a CSS path) and `html`. Search the repo's `.razor`,
      `.cshtml`, `.html` and component files for the distinctive attributes or text.
    - Fix it in the source. Follow the rule's `helpUrl`, and keep to the project's components and conventions.
    - Group fixes for one shared component.
    - Afterwards, rescan only the pages involved (`--page`) and report what's no longer found. "No longer found" is
      not proof the fix is right: say what a person should still check.
-6. **When the user says an issue isn't real**, mark it, but only on their word, never on your own judgment:
+7. **When the user says an issue isn't real**, or confirms a likely false positive, mark it, but only on their word,
+   never on your own judgment:
 
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/mark.mjs" --repo=<repo root> --rule=<rule> --target=<target> --kind=false-positive|by-design --note="<their reason>"
@@ -93,9 +117,11 @@ found" mean nothing. Your job is to run the script, read its summary, explain it
 
    - `rule` and `target` are the issue's, from `summary.json`. `false-positive`: the check is wrong.
      `by-design`: it's real, and the team accepts it. The note is their reason, in their words. Ask for it if they
-     didn't give one.
+     didn't give one; for a likely false positive they confirm, it's the reason they agreed with.
    - It writes one file in `.teststudio/marks/`. Tell the user it should be committed, so the mark is reviewed and
-     applies to everyone's scans. A marked issue isn't counted as a failure; the report lists it with its note.
+     applies to everyone's scans. A marked issue isn't counted as a failure; the latest report is written again and
+     lists it under "Marked by reviewers" with its note.
+   - A likely false positive the user rejects: withdraw it with `review.mjs --withdraw`, so it counts again.
    - `--list` shows the marks, and `--remove` (with `--rule` and `--target`) takes one back.
 
 ## Files
@@ -103,13 +129,18 @@ found" mean nothing. Your job is to run the script, read its summary, explain it
 - `scripts/run-scan.mjs`: the entry point. It locks the repo, checks the app answers, with `--page` discovers that
   page (`runtime/lib/discovery.mjs`, shared with ts-discover), builds the scan input, runs
   `a11y-scan.mjs`, assembles, compares and writes `summary.json` and `report.html`.
-- `${CLAUDE_PLUGIN_ROOT}/runtime/`: shared by the plugin's skills. It holds the browser scripts and the shared code (repo, settings, lock, sign-in). The first run installs Playwright and axe-core there, once, which needs
-  the npm registry and Node 20 or later. The scan uses the installed Chrome or Edge.
+- `${CLAUDE_PLUGIN_ROOT}/runtime/`: shared by the plugin's skills. It holds the browser scripts and the shared code
+  (repo, settings, lock, sign-in). The first run installs Playwright and axe-core there, once, which needs the npm
+  registry and Node 20 or later. The scan uses the installed Chrome or Edge.
 - `scripts/assemble.mjs`: one issue per rule and element, baseline vs advisory, the comparison. The same input must
   always give the same result.
-- `scripts/report.mjs`: the HTML report. It fills the template `report/a11y-report.html` with the scan's data.
+- `scripts/report.mjs`: the HTML report. It fills the template `report/a11y-report.html` with the scan's data, the
+  marks and the scan's `review.json`.
+- `scripts/review.mjs`: records your likely false positives for a scan, in its `review.json`, and writes the report
+  again.
 - `scripts/mark.mjs`: marks an issue as a false positive or by design, in `.teststudio/marks/`.
 - `custom-rules.json` and `report/wcag-criteria.json`: Test Studio's own rules (their text and WCAG tags) and the
   WCAG criteria.
-- Scan output: `.teststudio/skill-scans/<id>/`, which holds `scan.json`, `summary.json`, `report.html`, screenshots
+- Scan output: `.teststudio/skill-scans/<id>/`, which holds `scan.json`, `summary.json`, `report.html`, `review.json`
+  (once you've recorded a likely false positive), screenshots
   (`issue-*.jpg`), accessibility trees and Tab orders. Open a screenshot when it helps to show the user an issue.
