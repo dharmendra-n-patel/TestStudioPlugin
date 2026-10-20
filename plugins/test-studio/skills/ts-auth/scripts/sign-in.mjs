@@ -1,6 +1,6 @@
-// The ts-auth skill's entry point: what `ts auth` (TestStudio.Local/Auth.cs) does. Opens the app in a browser window;
-// the user signs in however the app asks (Entra ID, IU Login, its own form) and closes the window. The session is
-// saved where ts and the ts-scan skill look for it, outside the repo. Nothing about it is printed but where it went.
+// The ts-auth skill's entry point. Opens the app in a browser window; the user signs in however the app asks (Entra
+// ID, IU Login, its own form) and closes the window. The session is saved where discovery and the scan look for it,
+// outside the repo. Nothing about it is printed but where it went.
 //
 //   node sign-in.mjs [--repo=<dir>]            sign in
 //   node sign-in.mjs [--repo=<dir>] --status   is there a saved sign-in, and how old
@@ -48,7 +48,7 @@ const temp = `${file}.new`;
 rmSync(temp, { force: true });
 process.stdout.write(`A browser window is open at ${baseUrl}. Sign in, and close the window once the app shows you signed in.\n`);
 
-// ts's own sign-in window (ts-auth.mjs, bundled in the skills' runtime).
+// The sign-in window (ts-auth.mjs, in the skills' runtime).
 const { stdout: output } = await runScript('ts-auth.mjs', [`--url=${baseUrl}`, `--out=${temp}`, `--channel=${channel}`]);
 
 let outcome = null;
@@ -61,4 +61,4 @@ if (host(outcome.url) !== host(baseUrl)) {
   done(1, `The window was closed on ${host(outcome.url)}, before the sign-in came back to the app. Try again, and close the window once the app shows you signed in.`);
 }
 renameSync(temp, file);
-done(0, 'Signed in. The session is saved outside the repo, where ts and the ts-scan skill both find it. Run discovery again if pages behind sign-in are missing.');
+done(0, 'Signed in. The session is saved outside the repo, where discovery and the scan find it. Run discovery again if pages behind sign-in are missing.');

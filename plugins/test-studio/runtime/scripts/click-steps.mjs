@@ -16,7 +16,7 @@ export function stepLocator(page, step) {
   return all.nth(step.nth ?? 0);
 }
 
-/** A step in words, as the scan's states and the Pages tab show it. */
+/** A step in words, as the scan's states and the report show it. */
 export const describeStep = step => step.fill != null
   ? `Type “${step.fill}” in “${step.label || step.text || step.css}”`
   : `Click “${step.label || step.text || step.css}”`;
@@ -81,7 +81,7 @@ export const mayChangeData = name => actionName.test(name ?? '') && !pageOnlyNam
 export const destructiveName = /\b(delete|remove|discard|archive|purge|erase|destroy|deactivate|unsubscribe|revoke|terminate)/i;
 
 /**
- * With keepDestructiveGuard (the developer tool, ts), scans and discovery never click a control named like this, even
+ * With keepDestructiveGuard (the skills always set it), scans and discovery never click a control named like this, even
  * when the app allows data changes. Icon buttons are often named by their icon, hence trash.
  */
 export const looksDestructive = name => destructiveName.test(name ?? '') || /\btrash\b/i.test(name ?? '');

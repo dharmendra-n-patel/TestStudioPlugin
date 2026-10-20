@@ -1,5 +1,5 @@
-// Accessibility scan of an application's discovered pages, driving Playwright directly (no MCP). Ported from the
-// desktop TestStudio's AccessibilityScanner.cs. Run by AccessibilityScanService (the worker):
+// Accessibility scan of an application's discovered pages, driving Playwright directly. Run by the ts-scan skill's
+// run-scan.mjs:
 //
 //   node scripts/a11y-scan.mjs --input=<json file>
 //
@@ -7,7 +7,7 @@
 // axe-core and the clickable-area checks on the page as loaded and on each UI state its clicks reach (up to ten clicks
 // deep, one in a quick scan), walks it with Tab, renders it at several sizes for the UI check, and saves its accessibility tree. Progress
 // goes to stderr as "TS_PROGRESS {json}" lines; "stop" on stdin ends the scan after the current page. Everything
-// found goes to <outDir>/raw.json (read by ScanAssembler), with screenshots, snapshots and trees beside it; stdout
+// found goes to <outDir>/raw.json (read by the ts-scan skill's assemble.mjs), with screenshots, snapshots and trees beside it; stdout
 // gets one summary line.
 import { chromium, firefox, webkit } from '@playwright/test';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -30,7 +30,7 @@ const inputArg = process.argv.find(a => a.startsWith('--input='));
 if (!inputArg) { console.error('Usage: node scripts/a11y-scan.mjs --input=<json file>'); process.exit(2); }
 const input = JSON.parse(readFileSync(inputArg.slice('--input='.length), 'utf8'));
 const { baseUrl, pages: targets, storageState, loginPath, signedIn, allowDataChanges, outDir } = input;
-// The developer tool (ts) sets this: controls that look destructive stay unclicked even when data changes are allowed.
+// The ts-scan skill always sets this: controls that look destructive stay unclicked even when data changes are allowed.
 const keepDestructiveGuard = input.keepDestructiveGuard === true;
 const checks = { crawl: true, keyboard: true, uiCheck: true, tree: true, ...(input.checks || {}) };
 // input.depth: "quick" clicks only the controls on the page as loaded (one click deep); "deep" photographs every
@@ -56,7 +56,7 @@ const skippedSet = new Set();
 const skip = why => { if (!skippedSet.has(why) && skippedSet.size < 200) { skippedSet.add(why); raw.skipped.push(why); } return false; };
 const progress = (message, extra = {}) => process.stderr.write(`TS_PROGRESS ${JSON.stringify({ message, ...extra })}\n`);
 // The page or view being checked ("/projects/1 › Sources", its number and the total), and what's being clicked on it,
-// so the terminal and ts ui show the scan moving through a page with many controls.
+// so the progress log shows the scan moving through a page with many controls.
 let checking = null;
 const report = step => progress(`Checking ${checking.page}`, { ...checking, step, states: raw.states.length, issues: issueCount });
 const shotKeys = new Map(); // issue key → screenshot file, so each failing element is photographed once
@@ -64,8 +64,8 @@ let shots = 0, issueCount = 0;
 const layoutClicked = new Set();
 const dialogsSeen = new Set();
 
-// chrome or msedge (installed channels), or Playwright's own chromium, firefox or webkit. ts turns the keyboard and
-// tree checks off for firefox and webkit: they need the DevTools Protocol.
+// chrome or msedge (installed channels), or Playwright's own chromium, firefox or webkit. run-scan.mjs turns the keyboard
+// and tree checks off for firefox and webkit: they need the DevTools Protocol.
 const browserName = process.env.TEST_STUDIO_BROWSER;
 const headless = input.headless !== false;
 const browser = browserName === 'firefox' ? await firefox.launch({ headless })
@@ -210,7 +210,7 @@ async function replay(steps) {
   return true;
 }
 
-// As ScanAssembler.IssueKey: an element in a row is one issue for its place on every row, and generated GUIDs don't
+// As assemble.mjs keys issues: an element in a row is one issue for its place on every row, and generated GUIDs don't
 // make markup differ.
 const tableRow = /\b(tr|[a-z][a-z0-9-]*\[role=(?:row|option)\]):nth-of-type\(\d+\)/g;
 const issueKey = (id, n, at = n.key ?? n.target) => at.match(tableRow) ? id + '\n' + at.replace(tableRow, '$1')
@@ -290,8 +290,8 @@ async function addFindings(state, findings) {
 
 /**
  * Gives each failing element a key that ignores hidden elements before it (closed dialogs some apps leave in the page
- * shift every position after them): node.key, set only where it differs from the selector. ScanAssembler.IssueKey
- * prefers it, so the same element is one issue in every state; the selector stays the one shown and used.
+ * shift every position after them): node.key, set only where it differs from the selector. assemble.mjs prefers
+ * it, so the same element is one issue in every state; the selector stays the one shown and used.
  */
 async function addKeys(results) {
   const nodes = results.flatMap(r => r.nodes).filter(n => !/ >>> | \| /.test(n.target));

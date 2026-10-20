@@ -1,12 +1,11 @@
-// The ts-scan skill's one entry point: what `ts scan` (TestStudio.Local/Scan.cs) does, in Node. Claude runs it and
-// reads the summary; it never drives the browser itself.
+// The ts-scan skill's one entry point. Claude runs it and reads the summary; it never drives the browser itself.
 //
 //   node run-scan.mjs [--repo=<dir>] [--page=path] [--depth=quick|standard|deep]
 //
-// Reads .teststudio/teststudio.json and pages.json, runs Test Studio's a11y-scan.mjs from the skills' runtime
+// Reads .teststudio/teststudio.json and pages.json (with --page, discovering that page and its views into it first), runs a11y-scan.mjs from the skills' runtime
 // (destructive guard always on), assembles and compares the result, and writes .teststudio/skill-scans/<id>/
 // {scan.json,summary.json,report.html} beside the script's screenshots and trees. Progress goes to stderr; stdout
-// gets summary.json. Exit codes as ts: 0 done, 2 usage, 3 unreachable or nothing checked, 4 another job is running,
+// gets summary.json. Exit codes: 0 done, 2 usage, 3 unreachable or nothing checked, 4 another job is running,
 // 5 stopped.
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -18,6 +17,7 @@ const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback,
 const { ensurePackages, runScript } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
+const { discoverPages } = await import(new URL('discovery.mjs', runtime));
 
 const KEEP = 5;
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -37,7 +37,7 @@ await run(async () => {
 
   ensurePackages();
   checkRepo(repo);
-  // The session, as ts finds it: TS_SESSION_FILE, else the one `ts auth` or the ts-auth skill saved. None: signed out.
+  // The session: TS_SESSION_FILE, else the one the ts-auth skill saved. None: signed out.
   const found = resolveSession(repo, baseUrl);
   const session = found?.file ?? null;
   await ensureAnswering(baseUrl);
@@ -46,22 +46,39 @@ await run(async () => {
   // Data changes only against a loopback base URL; destructive-looking controls stay unclicked regardless.
   const allowDataChanges = settings.allowDataChanges === true && isLoopback(baseUrl);
 
+  const chromium = isChromium(browser);
+  // With --page, that page and its views are discovered first, so the scan has its views as they are now.
+  const page = arg('page');
+  const wanted = page && (page.startsWith('/') ? page : '/' + page);
+  if (page) {
+    if (!keepsRoute(settings, new URL(wanted, baseUrl).pathname)) fail(2, `${wanted} is left out by includeRoutes or excludeRoutes in teststudio.json.`);
+    if (!chromium) process.stderr.write(`Discovery needs Chrome, Edge or Chromium, so ${wanted}'s views aren't looked for in ${browser}.\n`);
+    else {
+      try {
+        const { outcome } = await discoverPages({ repo, settings, session: found, progress, page: wanted });
+        progress.note(`discovered ${outcome}`);
+      } catch (e) {
+        // The page didn't load by its URL: what pages.json already has, or the URL alone, is scanned instead.
+        if (!(e instanceof UserError) || e.code !== 1) throw e;
+        process.stderr.write(`${e.message}\nScanning ${wanted} without discovering it first.\n`);
+      }
+    }
+  }
+
   // The pages: still found, within the route rules; with --page, that page and its views.
   const pagesFile = join(ts, 'pages.json');
-  if (!existsSync(pagesFile)) fail(2, 'No pages discovered yet. Run discovery first (the ts-discover skill, or ts discover).');
+  if (!page && !existsSync(pagesFile)) fail(2, 'No pages discovered yet. Run discovery first (the ts-discover skill).');
   const pathOf = url => { const u = new URL(url); return u.pathname + u.search; };
-  let pages = (readJson(pagesFile).pages ?? []).filter(p => !p.missingSince && keepsRoute(settings, new URL(p.url).pathname))
+  let pages = (existsSync(pagesFile) ? readJson(pagesFile).pages ?? [] : []).filter(p => !p.missingSince && keepsRoute(settings, new URL(p.url).pathname))
     .sort((a, b) => a.url.toLowerCase().localeCompare(b.url.toLowerCase()));
-  const page = arg('page');
   if (page) {
-    const wanted = page.startsWith('/') ? page : '/' + page;
     pages = pages.filter(p => pathOf(p.url).toLowerCase() === wanted.toLowerCase()
       || (p.view && new URL(p.url).pathname.replace(/\/$/, '').toLowerCase() === wanted.replace(/\/$/, '').toLowerCase()));
-    if (!pages.length) fail(2, `No page ${wanted} in pages.json. Run discovery again, or check the path.`);
+    // Not discovered: opened by its URL alone, without the views discovery would have found.
+    if (!pages.length) pages = [{ url: new URL(wanted, baseUrl).toString(), title: null }];
   }
   if (!pages.length) fail(2, 'There are no pages to scan. Run discovery, and check the route rules in teststudio.json.');
 
-  const chromium = isChromium(browser);
   if (!chromium) process.stderr.write(`In ${browser} the scan skips the keyboard checks and the accessibility tree: they need Chrome, Edge or Chromium.\n`);
   progress.note(`checking ${pages.length} ${pages.length === 1 ? 'page or view' : 'pages and views'}, ${session ? 'signed in' : 'signed out'}`);
 
@@ -113,12 +130,12 @@ await run(async () => {
   if (!scan.states.length && !scan.stopped) {
     rmSync(outDir, { recursive: true, force: true });
     fail(3, scan.skipped.length && scan.skipped.every(s => s.includes('redirected to sign-in'))
-      ? (session ? 'Every page redirected to sign-in: the saved session has expired. Sign in again (the ts-auth skill, or ts auth).' : 'Every page redirected to sign-in. Sign in first (the ts-auth skill, or ts auth).')
+      ? (session ? 'Every page redirected to sign-in: the saved session has expired. Sign in again (the ts-auth skill).' : 'Every page redirected to sign-in. Sign in first (the ts-auth skill).')
       : `None of the ${pages.length} pages and views could be opened, so nothing was checked.${scan.skipped[0] ? ' The first: ' + scan.skipped[0] : ''}`);
   }
   writeJson(join(outDir, 'scan.json'), scan);
 
-  // Marks (committed false positives and accepted issues) and the previous comparable scan.
+  // Marks (committed false positives and by-design issues, see mark.mjs) and the previous comparable scan.
   const marksDir = join(ts, 'marks');
   const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => readJson(join(marksDir, f))) : [];
   const engine = b => (['firefox', 'webkit'].includes(b) ? b : 'chromium');
@@ -146,7 +163,7 @@ await run(async () => {
     noLongerFound: (change?.noLongerFound ?? []).map(i => ({ rule: i.ruleId, target: i.target, pages: i.occurrences.map(o => o.pagePath) })),
   };
   writeJson(join(outDir, 'summary.json'), summary);
-  writeFileSync(join(outDir, 'report.html'), render(scan, marks, outDir, 'Test Studio ts-scan skill (prototype)'));
+  writeFileSync(join(outDir, 'report.html'), render(scan, marks, outDir, 'Test Studio ts-scan skill'));
 
   // Keep the newest few.
   for (const d of readdirSync(scansDir).sort().reverse().slice(KEEP)) rmSync(join(scansDir, d), { recursive: true, force: true });

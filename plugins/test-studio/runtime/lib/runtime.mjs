@@ -15,7 +15,7 @@ export function ensurePackages() {
   const [major] = process.versions.node.split('.').map(Number);
   if (major < 20) throw new UserError(2, `Node.js 20 or later is needed; this is ${process.versions.node}.`);
   if (existsSync(join(ROOT, 'node_modules', '@playwright', 'test')) && existsSync(join(ROOT, 'node_modules', 'axe-core'))) return;
-  process.stderr.write('First run: installing Playwright and axe-core for the ts skills (once).\n');
+  process.stderr.write('First run: installing Playwright and axe-core for the test-studio skills (once).\n');
   noteActive('installing Playwright and axe-core, first run only (about a minute)');
   // One command line through the shell: npm is a .cmd script on Windows.
   const npm = spawnSync('npm install --no-audit --no-fund --loglevel=error', { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', shell: true });

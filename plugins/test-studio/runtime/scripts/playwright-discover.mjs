@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Page discovery: crawls an application's same-origin pages with Playwright and writes their observations as JSON.
-// Playwright is driven directly rather than through Playwright MCP: MCP waited on every call for network activity
-// that apps which poll never finish, which made a page take ~9 s instead of ~3 s. The snapshot is the same AI-mode
-// aria snapshot MCP returns ([ref=…] markers included), which discovery and self-healing parse.
+// Playwright is driven directly, not through Playwright MCP, which waits on every call for network activity that apps
+// which poll never finish. The snapshot is Playwright's AI-mode aria snapshot ([ref=…] markers included).
 import { chromium } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { settlePage, trackRequests } from './settle.mjs';
@@ -17,7 +16,7 @@ function arg(name, fallback = undefined) {
 const startUrl = arg('url');
 const headless = arg('headless', 'true') !== 'false';
 const storageState = arg('storage-state');
-// Observe only --url, without following its links (self-healing's fresh snapshot of a failing test's page).
+// Observe only --url, without following its links or clicking anything.
 const singlePage = arg('single-page', 'false') === 'true';
 // With --single-page, clicks to replay after loading --url (base64url JSON, as in StepsJson): a view's fresh snapshot.
 const singleClicks = (() => { const raw = arg('clicks'); if (!singlePage || !raw) return []; try { return JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')); } catch { return []; } })();
@@ -31,7 +30,7 @@ const excludeRoutes = routeRules('exclude');
 // form) to see what the app shows once a conversation exists, and deletes what it sent when the crawl ends.
 const allowDataChanges = arg('allow-data-changes', 'false') === 'true';
 const sentMessage = '{{run}} Hello';
-// The developer tool (ts) passes this: even with data changes allowed, nothing named like a destructive action is
+// The ts-discover skill always passes this: even with data changes allowed, nothing named like a destructive action is
 // clicked. Here that's the one click data changes allow: a chat box's send control.
 const keepDestructiveGuard = arg('keep-destructive-guard', 'false') === 'true';
 
@@ -314,6 +313,7 @@ async function observe(page, consoleErrors) {
         return { href: a.href, raw, nth: all.filter(x => x.getAttribute('href') === raw).indexOf(a), blank: a.target === '_blank',
           textNth: label ? all.filter(x => (x.textContent || '').replace(/\s+/g, ' ').toLowerCase().includes(label)).indexOf(a) : -1,
           pager: inPager(a), visible: a.checkVisibility(),
+          chrome: !!a.closest('header, footer, [role=banner], [role=contentinfo]') && !a.closest('main, [role=main]'),
           text: (a.textContent || a.getAttribute('aria-label') || '').trim(), inTable: !!a.closest('table, [role=grid], [role=table], [role=treegrid]') };
       })
       .filter(x => x.href)
@@ -548,8 +548,9 @@ function addLink(link, here, hereKey, inScope = true) {
     : null;
   if (!kept(link.href)) {
     // Outside includeRoutes: never opened. On an included page it may still be a placeholder whose click shows a view of
-    // this page (a section nav with href="Sources"), so it's clicked where it is; where else it leads isn't kept.
-    if (inScope && step) enqueueClick({ url: here.url, clicks: here.clicks, step, key: `${hereKey}|${step.css}|${step.text ?? ''}|${step.nth}` });
+    // this page (a section nav with href="Sources"), so it's clicked where it is; where else it leads isn't kept. The app's
+    // header and footer menus aren't sections of the page: discovering one page, they'd be clicked through one by one.
+    if (inScope && step && !link.chrome) enqueueClick({ url: here.url, clicks: here.clicks, step, key: `${hereKey}|${step.css}|${step.text ?? ''}|${step.nth}` });
     return;
   }
   if (step) {
@@ -785,7 +786,7 @@ try {
     brokenCount++;
     if (broken.length < 50) broken.push({ url, error });
   }
-  // A plain message and a failing exit code (not a thrown error, whose stack trace would reach the Pages tab).
+  // A plain message and a failing exit code (not a thrown error, whose stack trace would reach the user).
   if (browserLost) {
     console.error('The browser closed during discovery, so the crawl was abandoned and nothing was saved.');
     process.exitCode = 1;

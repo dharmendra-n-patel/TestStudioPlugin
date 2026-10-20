@@ -1,5 +1,5 @@
-// Port of A11yReport.RenderAsync and AssessmentResult.Build (an unreviewed local scan): fills Test Studio's own
-// report template (report/a11y-report.html, copied from TestStudio.Infrastructure/Templates) with the scan as JSON.
+// The HTML report of an unreviewed local scan: fills the report template (report/a11y-report.html) with the scan as
+// JSON.
 // One self-contained page, screenshots inlined. The page renders everything from the data block.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

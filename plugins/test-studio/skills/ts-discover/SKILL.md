@@ -7,7 +7,7 @@ description: Find a web app's pages and views (what its links and controls open)
 
 Crawls the running app in a headless browser, the way Test Studio does: it follows links, opens views by clicking
 tabs, menus and similar controls, and records how to reach each one. The result goes to `.teststudio/pages.json`,
-which is local to each developer and never committed. The ts-scan skill and `ts` read it.
+which is local to each developer and never committed. The ts-scan skill reads it.
 
 ## Rules
 
@@ -21,8 +21,7 @@ which is local to each developer and never committed. The ts-scan skill and `ts`
 
 1. **Set up, if needed.** When there's no `.teststudio/`, ask the user for the app's base URL (for example
    `http://localhost:5000`) unless they already gave it, and pass it as `--url`. That creates `teststudio.json` and a
-   `.gitignore` for the local files. Tell the user that `teststudio.json`, `marks/` and `flows/` are meant to be
-   committed.
+   `.gitignore` for the local files. Tell the user that `teststudio.json` and `marks/` are meant to be committed.
 2. **Sign in first if the app needs it** (the ts-auth skill). Otherwise only the public pages are found.
 3. **Run discovery** in the background; a large app takes minutes:
 

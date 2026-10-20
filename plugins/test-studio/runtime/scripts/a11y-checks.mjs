@@ -1,7 +1,6 @@
 // The checks scripts/a11y-scan.mjs runs on each page and UI state. Functions passed to page.evaluate run in the page,
 // so they use only what INIT_SCRIPT puts on window.__ts, never variables from this module. Rule ids ("ts-…") must
-// match CustomRules.All in TestStudio.Core, which holds their text and WCAG tags. Ported from the desktop
-// TestStudio's AccessibilityScanner.cs and KeyboardChecks.cs, which drove the same JavaScript through MCP.
+// match the ts-scan skill's custom-rules.json, which holds their text and WCAG tags.
 
 export const MAX_TABS = 150;
 // Tabs that may leave focus on one element before it counts as stuck there: more than a date and time field has parts.
@@ -26,7 +25,7 @@ export const INIT_SCRIPT = `(() => {
     || id.split(/[-_:. ]/).some(p => p.length >= 6 && !/^(?:[a-z]+|[A-Z][a-z]+|[A-Z]{2,}(?![a-z]))+\\d*$/.test(p));
   // In a table row, grid row or listbox option the path goes by position too, never by a record's id, and names the
   // row's step (tr, or [role=row] or [role=option] on another element), so the scan can tell the same cell on every
-  // row is one issue (ScanAssembler.IssueKey).
+  // row is one issue (issueKey in a11y-scan.mjs).
   const ROW = 'tr, [role=row], [role=option]';
   // With useIds false the path never stops at an id: where an element is, for comparing ids between two loads.
   // With renderedOnly it counts only siblings that are drawn in the page's flow: not a working selector (nth-of-type
@@ -609,7 +608,7 @@ function nameFrom(name) {
   return s.attribute || s.nativeSource || s.type;
 }
 
-/** One CDP AX node in the shape AxNode (TestStudio.Core) reads. */
+/** One CDP AX node, pruned to what the saved accessibility tree keeps. */
 export function pruneNode(n, parent = null) {
   const props = {};
   for (const p of n.properties || []) {

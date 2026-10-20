@@ -6,8 +6,8 @@ description: Sign in to the app Test Studio scans, so scans and discovery reach 
 # ts-auth
 
 The user signs in themselves, in a real browser window, however the app asks: Entra ID, IU Login, MFA, or its own
-form. The session is saved outside the repo, in `%LOCALAPPDATA%\TestStudio\auth`. `ts` and the ts-scan skill both
-find it there.
+form. The session is saved outside the repo, in `%LOCALAPPDATA%\TestStudio\auth`, where discovery and the scan
+find it.
 
 ## Rules
 

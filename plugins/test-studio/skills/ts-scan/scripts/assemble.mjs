@@ -1,5 +1,4 @@
-// Port of ScanAssembler.Build, A11yScan.WithMarks/Baseline and A11yScanCompare.Diff (TestStudio.Core): turns the
-// scan script's raw.json into one issue per rule and element, and compares two scans. Pure functions, no I/O, so the
+// Turns the scan script's raw.json into one issue per rule and element, and compares two scans. Pure functions, no I/O, so the
 // same raw.json always gives the same scan.json.
 import { readFileSync } from 'node:fs';
 

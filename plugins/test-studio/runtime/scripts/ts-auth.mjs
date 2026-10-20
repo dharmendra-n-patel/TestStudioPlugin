@@ -1,4 +1,4 @@
-// ts auth: opens the app in a headed browser window. The developer signs in however the app asks (Entra ID, IU Login
+// The sign-in window: opens the app in a headed browser window. The developer signs in however the app asks (Entra ID, IU Login
 // or its own form) and closes the window. The session (Playwright's storage state) is saved as pages load and once
 // more when the last page closes, so closing the window keeps the signed-in state.
 //
