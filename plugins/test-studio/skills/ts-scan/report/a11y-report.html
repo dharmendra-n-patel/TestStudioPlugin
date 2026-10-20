@@ -149,8 +149,20 @@
   .method summary { cursor: pointer; color: var(--ink); }
   footer { border-top: 1px solid var(--line); padding: 20px 0 40px; color: var(--ink-3); font-size: 12.5px; }
   .empty { background: var(--panel); border: 1px dashed var(--line-2); border-radius: 4px; padding: 22px; color: var(--ink-2); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .sr-controls { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; margin: 0 0 16px; font-size: 13.5px; }
+  .sr-controls .pick { display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; }
+  .sr-controls select { font: inherit; width: 100%; padding: 4px 6px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--panel); color: var(--ink); }
+  .sr-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
+  .sr-cols h3 { font-size: 14px; margin: 0 0 8px; }
+  ol.sr { list-style: none; margin: 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font-size: 13px; }
+  ol.sr li { padding: 2px 4px; overflow-wrap: anywhere; }
+  ol.sr li.problem { background: var(--serious-bg); }
+  ol.sr .why { display: block; color: var(--serious); font-size: 12.5px; }
+  ol.sr .n { display: inline-block; min-width: 2.2em; color: var(--ink-3); }
 
   @media (max-width: 860px) {
+    .sr-cols { grid-template-columns: minmax(0, 1fr); }
     .wrap { padding: 0 16px; }
     header.mast h1 { font-size: 30px; }
     .grid, .verdict, .advice, .el-body { grid-template-columns: minmax(0, 1fr); }
@@ -354,6 +366,17 @@
   sections.push(['pages', 'Pages', `<h2>Pages</h2><p class="sub">Each page was checked as loaded and again after every click that changed it.</p>
     <table><thead><tr><th scope="col">Page</th><th scope="col">Title</th><th scope="col" class="num">UI states</th><th scope="col" class="num">Issues</th></tr></thead><tbody>${pageRows}</tbody></table>`]);
 
+  // What each UI state reads out, from its accessibility tree and Tab order, with the problems marked.
+  if (D.readouts && D.readouts.length) {
+    const flagged = D.readouts.reduce((n, r) => n + r.problems, 0);
+    sections.push(['screen-reader', 'Screen reader', `<h2>Screen reader</h2>
+      <p class="sub">What a screen reader would say on each page and UI state, built from the browser's accessibility tree: the reading order, as the down arrow moves through the page, and what's announced at each Tab stop of the page as loaded. It approximates NVDA in browse mode. It isn't a recording, and real screen readers word things differently. ${flagged ? `Across the states, ${plural(flagged, 'line')} with a problem ${flagged === 1 ? 'is' : 'are'} marked; a problem shared by many states (a header's) is marked on each.` : 'No line has a problem it can tell.'}</p>
+      <div class="sr-controls"><label class="pick">Page and UI state<select id="sr-state">${D.readouts.map((r, i) => `<option value="${i}">${esc(r.label)}${r.problems ? ` (${plural(r.problems, 'problem')})` : ''}</option>`).join('')}</select></label>
+        <label><input type="checkbox" id="sr-problems"> Only lines with a problem</label></div>
+      <div class="sr-cols"><div><h3 id="sr-read-h">Reading order</h3><ol class="sr" id="sr-read" aria-labelledby="sr-read-h"></ol></div>
+        <div><h3 id="sr-tab-h">Tab order</h3><div id="sr-tab"></div></div></div>`]);
+  }
+
   if (S.review.length) {
     const reviewIds = [...new Set(S.review.map(i => i.ruleId))];
     sections.push(['review', 'Needs review', `<h2>Needs review</h2><p class="sub">axe couldn't decide these (for example, text over a background image). A person should check each one, including focus order jumps the keyboard check noticed.</p>
@@ -390,7 +413,7 @@
     <p>Test Studio opened each page discovered on the live app in ${esc(browser)} and ran axe-core ${esc(S.axeVersion)} with the WCAG 2.0, 2.1 and 2.2 A/AA rules and best practices.
     It then clicked every control that acts on the page itself (buttons, disclosures, tabs, menus, dialog triggers, checkboxes${S.mode === 'Read-only' ? '' : ', and submit buttons'}), up to two clicks deep,
     and checked each new UI state again. Links to other pages were covered by discovery. Confirmation dialogs were dismissed.${S.mode === 'Read-only' ? ' This was a read-only scan: submit buttons and buttons such as Delete or Save were not clicked.' : ''}</p>
-    <p>On each page as loaded, it also rendered the page at 320 px (reflow), 640 px (as 200% zoom) and with increased text spacing, looking for text that is cut off, overlaps other text or scrolls sideways; checked target sizes and elements that look clickable but are not controls${chromiumOnly ? `. The keyboard checks and the accessibility tree need Chrome, Edge or Chromium, so this ${esc(browser)} scan did not press Tab through the page, check dialog focus or save the tree. Rules from these checks start with “ts-”.</p>` : `; and saved the browser accessibility tree, from which the screen reader text in the app is rendered (an approximation of what NVDA says, not a recording). It also pressed Tab through every stop to check that controls can be reached, that focus doesn't get stuck and that it is visible, and tried the skip link. For each dialog a click opened, it checked that focus moved into the dialog, stayed inside a modal one, and that Escape closed it. Rules from these checks start with “ts-”.</p>`}
+    <p>On each page as loaded, it also rendered the page at 320 px (reflow), 640 px (as 200% zoom) and with increased text spacing, looking for text that is cut off, overlaps other text or scrolls sideways; checked target sizes and elements that look clickable but are not controls${chromiumOnly ? `. The keyboard checks and the accessibility tree need Chrome, Edge or Chromium, so this ${esc(browser)} scan did not press Tab through the page, check dialog focus or save the tree. Rules from these checks start with “ts-”.</p>` : `; and saved the browser accessibility tree, from which the Screen reader section is made (an approximation of what NVDA says, not a recording). It also pressed Tab through every stop to check that controls can be reached, that focus doesn't get stuck and that it is visible, and tried the skip link. For each dialog a click opened, it checked that focus moved into the dialog, stayed inside a modal one, and that Escape closed it. Rules from these checks start with “ts-”.</p>`}
     <p>Automated testing finds only some accessibility barriers. It cannot judge whether alt text is meaningful, whether every task can be completed with a keyboard alone, whether the focus order makes sense, or how a screen reader announces changes. Conformance with ${esc(D.standard)} needs a manual review as well${D.unreviewed ? ', which this local scan has not had.' : ': the criteria table shows which criteria reviewers have decided.'}</p>
     ${S.skipped.length ? `<details><summary>${plural(S.skipped.length, 'control')} not clicked</summary><ul>${S.skipped.map(s => `<li>${esc(s)}</li>`).join('')}</ul></details>` : ''}</div>`]);
 
@@ -412,6 +435,27 @@
     buttons.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
     document.querySelectorAll('#rules [data-impact]').forEach(a => { a.hidden = b.dataset.f !== 'all' && a.dataset.impact !== b.dataset.f; });
   }));
+
+  // Screen reader: the chosen UI state's readout.
+  const srState = document.getElementById('sr-state');
+  if (srState) {
+    const only = document.getElementById('sr-problems');
+    const line = (text, why, extra = '') => `<li${why ? ' class="problem"' : ''}${extra}>${text}${why ? `<span class="why"><span class="sr-only">Problem: </span>⚠ ${esc(why)}</span>` : ''}</li>`;
+    const show = () => {
+      const r = D.readouts[+srState.value];
+      const read = r.read.filter(l => !only.checked || l[2]);
+      document.getElementById('sr-read').innerHTML = read.length
+        ? read.map(([depth, text, why]) => line(esc(text), why, only.checked ? '' : ` style="padding-left:${0.25 + depth * 1.25}rem"`)).join('')
+        : '<li>No problems in the reading order of this state.</li>';
+      const tab = r.tab && r.tab.map((l, i) => [i + 1, ...l]).filter(l => !only.checked || l[2]);
+      document.getElementById('sr-tab').innerHTML = !r.tab
+        ? '<p class="count">The Tab order is checked on each page and view as loaded, not on the states its clicks reach.</p>'
+        : `<ol class="sr" aria-labelledby="sr-tab-h">${tab.length ? tab.map(([n, text, why]) => line(`<span class="n">${n}.</span>${esc(text)}`, why)).join('') : '<li>No problems at the Tab stops.</li>'}</ol>`;
+    };
+    srState.addEventListener('change', show);
+    only.addEventListener('change', show);
+    show();
+  }
 })();
 </script>
 </body>

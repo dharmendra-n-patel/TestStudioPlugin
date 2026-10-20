@@ -99,7 +99,7 @@ it and help fix it.
      header issue is one fix for many pages.
    - Where the HTML report is (`report` in the summary): Test Studio's own report page, self-contained, to open
      in a browser or share. It's marked as an unreviewed scan; don't describe it as an assessment or audit.
-   - The likely false positives, each with its reason, and ask the user to confirm or reject them (step 7).
+   - The likely false positives, each with its reason, and ask the user to confirm or reject them (step 8).
    - Then offer to fix the rest.
 6. **Fixing**, when the user says yes:
    - Find the source behind each issue from its `target` (a CSS path) and `html`. Search the repo's `.razor`,
@@ -108,7 +108,26 @@ it and help fix it.
    - Group fixes for one shared component.
    - Afterwards, rescan only the pages involved (`--page`) and report what's no longer found. "No longer found" is
      not proof the fix is right: say what a person should still check.
-7. **When the user says an issue isn't real**, or confirms a likely false positive, mark it, but only on their word,
+7. **When the user asks what a screen reader says** on a page, a view or a UI state, show it from the latest scan:
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/readout.mjs" --repo=<repo root> [--page=<text>]          # the UI states, with their problems
+   node "${CLAUDE_SKILL_DIR}/scripts/readout.mjs" --repo=<repo root> --state=<n> [--tab]     # one state's reading or Tab order
+   node "${CLAUDE_SKILL_DIR}/scripts/readout.mjs" --repo=<repo root> [--page=<text>] --problems
+   ```
+
+   - List the states first and pick the one the user means: `--page` keeps those whose page contains the text, such
+     as "Sources" for a view. The reading order is what the down arrow reads; the Tab order (`--tab`) is what's
+     announced at each Tab stop, for pages and views as loaded only.
+   - Show the lines as they are, in a code block, and explain the ones marked with ⚠: a control with no name, one
+     named by its icon ("info-circle"), a name that leaves out the visible text, a focusable element with no role, and
+     one Tab reaches inside `aria-hidden` (on it or a parent). What's inside `aria-hidden` isn't in the reading order,
+     as screen readers skip it.
+   - Call it an approximation of NVDA built from the browser's accessibility tree, not a recording: real screen
+     readers word things differently, and a person should still listen to the page with one.
+   - The report has the same in its Screen reader section. A scan in Firefox or WebKit, or with the `tree` check off,
+     has no readout.
+8. **When the user says an issue isn't real**, or confirms a likely false positive, mark it, but only on their word,
    never on your own judgment:
 
    ```bash
@@ -139,6 +158,8 @@ it and help fix it.
 - `scripts/review.mjs`: records your likely false positives for a scan, in its `review.json`, and writes the report
   again.
 - `scripts/mark.mjs`: marks an issue as a false positive or by design, in `.teststudio/marks/`.
+- `scripts/screen-reader.mjs`: turns a UI state's accessibility tree and Tab order into what a screen reader would
+  say, with the problems marked. The report's Screen reader section and `scripts/readout.mjs` use it.
 - `custom-rules.json` and `report/wcag-criteria.json`: Test Studio's own rules (their text and WCAG tags) and the
   WCAG criteria.
 - Scan output: `.teststudio/skill-scans/<id>/`, which holds `scan.json`, `summary.json`, `report.html`, `review.json`

@@ -654,7 +654,14 @@ export async function focusedAxNode(cdp) {
   try {
     const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
     const n = nodes.find(x => !x.ignored) || nodes[0];
-    return n ? pruneNode(n) : null;
+    if (!n) return null;
+    // Focused but hidden from screen readers: aria-hidden on it or a parent. Chrome exposes an element while it has
+    // focus whatever its aria-hidden, so the page is asked; Tab lands on it while screen readers are told to skip it.
+    const rec = pruneNode(n);
+    if (n.ignored) rec.ignored = (n.ignoredReasons || []).map(r => r.name).filter(Boolean);
+    const { result: hidden } = await cdp.send('Runtime.evaluate', { expression: `!!document.activeElement?.closest('[aria-hidden="true"]')`, returnByValue: true });
+    if (hidden?.value) rec.ariaHidden = true;
+    return rec;
   } finally {
     await cdp.send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => { });
   }

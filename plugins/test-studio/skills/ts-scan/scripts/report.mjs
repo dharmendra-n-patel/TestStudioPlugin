@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { countsAgainst, criteriaFromTags, markKey } from './assemble.mjs';
+import { readingOrder, tabOrder } from './screen-reader.mjs';
 
 const here = new URL('../report/', import.meta.url);
 const template = () => readFileSync(new URL('a11y-report.html', here), 'utf8');
@@ -14,7 +15,7 @@ const SAFE = /^[A-Za-z0-9._-]+$/;
 const level = tags => tags.includes('wcag2a') || tags.includes('wcag21a') ? 'A'
   : tags.includes('wcag2aa') || tags.includes('wcag21aa') ? 'AA'
   : tags.includes('wcag22a') || tags.includes('wcag22aa') ? '2.2 AA' : 'Best practice';
-const label = steps => !steps.length ? 'As loaded' : 'After ' + steps.map(s => s[0].toLowerCase() + s.slice(1)).join(', then ');
+export const label = steps => !steps.length ? 'As loaded' : 'After ' + steps.map(s => s[0].toLowerCase() + s.slice(1)).join(', then ');
 
 /**
  * The report's HTML for a scan (assemble.mjs's shape) in `dir`, with the repo's marks applied and the LLM's likely
@@ -52,6 +53,15 @@ export function render(scan, marks, dir, tool, likely = []) {
   for (const file of new Set([...issues, ...review].map(i => i.screenshotFile).filter(Boolean)))
     if (SAFE.test(file) && existsSync(join(dir, file))) shots[file] = 'data:image/jpeg;base64,' + readFileSync(join(dir, file)).toString('base64');
 
+  // What a screen reader would say on each UI state, from its saved accessibility tree and Tab order.
+  const saved = file => file && SAFE.test(file) && existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), 'utf8')) : null;
+  const readouts = scan.states.map(s => {
+    const tree = saved(s.treeFile), stops = saved(s.tabOrderFile);
+    const read = tree ? readingOrder(tree).map(l => [l.depth, l.text, l.problem]) : [];
+    const tab = stops ? tabOrder(stops).map(l => [l.text, l.problem]) : null;
+    return { id: s.id, label: `${s.pagePath} · ${label(s.steps)}`, read, tab, problems: read.filter(l => l[2]).length + (tab ?? []).filter(l => l[1]).length };
+  }).filter(r => r.read.length);
+
   const data = {
     scan: {
       ...scan, summary: null, issues: issues.map(asIssue), review: review.map(asIssue), marked, likely: likelyList, rules,
@@ -62,6 +72,7 @@ export function render(scan, marks, dir, tool, likely = []) {
     baseline: rules.filter(r => countsAgainst(r, scan.standard)).map(r => r.id),
     shots,
     fixedIssues: [],
+    readouts,
     standard: scan.standard === 'Wcag22AA' ? 'WCAG 2.2 Level AA' : 'WCAG 2.1 Level AA',
     generatedUtc: new Date().toISOString(),
     unreviewed: tool,

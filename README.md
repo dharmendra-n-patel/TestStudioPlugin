@@ -66,6 +66,8 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 | "Scan /projects/5" | Discovers that page and its views (without crawling the rest of the app), then scans them. |
 | "Quick scan of /projects/5" | The same with `quick` depth (see below): a fast check. |
 | "Deep scan of the app" | `deep` depth: a screenshot of every failing element. |
+| "What does a screen reader say on the Sources view?" | Shows the reading order (what the down arrow reads) or the Tab order of that page or UI state, from the latest scan, with problems marked. |
+| "Any screen reader problems on /projects/5?" | Lists each line with a problem once, with where it's heard. |
 | "What's new since the last scan?" | Compares with the last comparable scan: new issues, and issues no longer found. |
 | "Fix the top issues" | Finds each issue's source, fixes it, and rescans only the pages involved. |
 | "Yes, that's a false positive" | Confirms a likely false positive (see below): it becomes a mark. |
@@ -90,6 +92,22 @@ failures or in the WCAG criteria. The scan itself doesn't change, so comparisons
 
 Claude then asks you about each one. Confirm it, and it becomes a mark. Reject it, and it counts again. Likely false
 positives belong to one scan and stay local; a new scan is checked afresh.
+
+### Screen reader readout
+
+Each scan in Chrome or Edge saves the browser's accessibility tree for every UI state, and what's focused at each Tab
+stop. From those, the report's Screen reader section shows, for any page and UI state, the reading order and the Tab
+order, as a screen reader would say them. Ask Claude for the same in the chat. Lines with a problem are marked:
+
+- a control with no name, heard only as "button" or "link";
+- a control named by its icon, such as "info-circle";
+- a name that leaves out the visible text (a link that shows "Report 2026" but is heard as "Open");
+- a focusable element with no role, heard as plain text;
+- a focusable element inside `aria-hidden`, on it or a parent: Tab reaches it, but screen readers are told to skip it.
+
+What's inside `aria-hidden` isn't in the reading order, as screen readers skip it. The readout approximates NVDA in
+browse mode. It isn't a recording, real screen readers word things differently, and a person should still listen to
+the pages with one.
 
 ### Scan depths
 
@@ -143,6 +161,9 @@ node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<r
   Windows path.
 - `mark.mjs` takes the issue's `rule` and `target` from the scan's `summary.json`. It also takes `--list`, and
   `--remove` with `--rule` and `--target`. A mark rewrites the latest scan's report.
+- `readout.mjs` prints what a screen reader would say, from the latest scan: with no arguments, the UI states;
+  `--state=<n>` for one state's reading order, with `--tab` for its Tab order; `--problems` for every line with a
+  problem. `--page=<text>` keeps the states whose page contains the text.
 - `review.mjs` records a likely false positive for the latest scan (or `--scan=<id>`) and rewrites its report:
   `--rule`, `--target`, `--reason` and `--source=<file:line>`. `--withdraw` takes one back, and `--list` shows them.
 - Ctrl+C stops a scan or discovery after the current page and keeps what it has so far.
