@@ -23,12 +23,22 @@ The skills share `.teststudio/` with the `ts` command-line tool, so a repo can u
 ## Install
 
 ```bash
-claude plugin marketplace add <path to this folder, or its git URL>
+claude plugin marketplace add https://iuait.visualstudio.com/EA-NuGet/_git/TestStudioPlugin
 claude plugin install test-studio@test-studio
 ```
 
-In a session, use `/plugin marketplace add …` and then `/plugin install test-studio@test-studio`. New sessions
-pick the skills up. To try the plugin without installing it, run `claude --plugin-dir ./plugins/test-studio`.
+This needs read access to the EA-NuGet project, and git signed in to Azure DevOps (Git Credential Manager does
+that on Windows). In a session, the same is `/plugin marketplace add <URL>` and then
+`/plugin install test-studio@test-studio`. New sessions pick the skills up.
+
+To get a newer version:
+
+```bash
+claude plugin marketplace update test-studio
+claude plugin update test-studio@test-studio
+```
+
+To try changes from a clone without installing them, run `claude --plugin-dir ./plugins/test-studio`.
 
 ## Layout
 
@@ -53,3 +63,5 @@ changes. Check the result:
 ```bash
 claude plugin validate plugins/test-studio
 ```
+
+Commit and push to `main`; others get it with the update commands above.
