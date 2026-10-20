@@ -1,6 +1,6 @@
 {
   "name": "test-studio",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Test Studio's page discovery and accessibility scans (WCAG 2.1/2.2 AA) for a running web app, with sign-in, comparison between scans, an HTML report, and fixes in the source.",
   "author": { "name": "Patel, Dharmendra N" },
   "keywords": ["accessibility", "wcag", "a11y", "playwright", "axe-core", "testing"]
