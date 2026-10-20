@@ -41,6 +41,111 @@ claude plugin update test-studio@test-studio
 
 To try changes from a clone without installing them, run `claude --plugin-dir ./plugins/test-studio`.
 
+## Usage
+
+### The first time in a repo
+
+1. Start the app, then ask "discover the app at http://localhost:5000". That sets up `.teststudio/` and finds the
+   pages.
+2. If the app needs sign-in, ask "sign in for scanning", sign in in the window that opens, and close it. Then ask
+   to discover again, so the pages behind sign-in are found.
+3. Ask "scan the app".
+
+To check one page, you can skip discovery: "scan /projects/5" works in a repo that has only `teststudio.json`.
+
+### What you can ask
+
+| You ask | What happens |
+|---|---|
+| "Discover the app at http://localhost:5000" | Sets up `.teststudio/` if there's none, then finds every page and view (what tabs, menus and similar controls open). |
+| "Discover again", "find new pages" | Crawls again. Pages it doesn't find any more are flagged as no longer found, never removed. |
+| "Am I signed in for scanning?" | Says whether a sign-in is saved for this repo and app, and how old it is. |
+| "Sign in for scanning" | Opens a browser window. You sign in however the app asks and close the window; Claude never sees or types credentials. |
+| "Sign out of scanning" | Deletes the saved sign-in. |
+| "Scan the app" | Scans every discovered page and view. |
+| "Scan /projects/5" | Discovers that page and its views (without crawling the rest of the app), then scans them. |
+| "Quick scan of /projects/5" | The same with `quick` depth (see below): a fast check. |
+| "Deep scan of the app" | `deep` depth: a screenshot of every failing element. |
+| "What's new since the last scan?" | Compares with the last comparable scan: new issues, and issues no longer found. |
+| "Fix the top issues" | Finds each issue's source, fixes it, and rescans only the pages involved. |
+| "That one's a false positive: …" | Marks the issue as a false positive, with your reason, in `.teststudio/marks/`. |
+| "That's by design: …" | Marks the issue as real but accepted, with your reason. |
+| "List the marks", "remove the mark on …" | Shows the marks, or takes one back. |
+| "Don't scan /admin/*" | Adds the route to `excludeRoutes`, so discovery and scans leave it out. |
+| "Only scan /projects/*" | Sets `includeRoutes`, so only matching pages are found and scanned. |
+| "Also discover /a11y, nothing links to it" | Adds it to `startPages`. |
+
+Marks don't count as failures, and the report lists them with their reason. Commit `.teststudio/marks/` so they're
+reviewed and apply to everyone's scans.
+
+### Scan depths
+
+| Depth | Clicks through controls | UI check (zoom, reflow, text spacing) | Screenshots |
+|---|---|---|---|
+| `quick` | Only what's on the page as loaded, one click deep | Off | Up to 150 a scan, 10 a state |
+| `standard` (default) | Up to ten clicks deep | On | Up to 150 a scan, 10 a state |
+| `deep` | Up to ten clicks deep | On | Every failing element |
+
+A quick scan is compared only with earlier quick scans; standard and deep scans are compared with each other.
+Scans are compared only when the app's URL, the standard and the browser engine match too.
+
+### Settings
+
+`.teststudio/teststudio.json` is committed. Claude changes it only when you ask.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `baseUrl` | `http://localhost:5000` | The app. |
+| `startPages` | `[]` | Paths nothing links to, such as `["/a11y"]`. Discovery starts from them too. |
+| `includeRoutes` | `[]` | When set, only matching paths are discovered and scanned. Whole-path patterns with `*`, such as `"/projects/*"`. |
+| `excludeRoutes` | `[]` | Paths never discovered, scanned or clicked through to, such as `"/admin/*"`. |
+| `standard` | `"Wcag22AA"` | `"Wcag21AA"` counts only WCAG 2.1 A and AA failures. |
+| `browser` | `"chrome"` | `"msedge"` uses Edge. Scans also run in `"firefox"` or `"webkit"`, without the keyboard checks and the accessibility tree; discovery and sign-in need Chrome or Edge. |
+| `allowDataChanges` | `false` | Lets scans click controls that change data (Save, Submit and the like), and discovery send one marked message in a chat box, which it deletes afterwards. Only on a localhost URL. Controls that look destructive (Delete, Remove) are never clicked, either way. |
+| `checks` | all `true` | `crawl` (clicking through controls), `keyboard` (Tab order and focus), `uiCheck` (zoom, reflow, text spacing), `tree` (saving the accessibility tree). |
+
+### Running the scripts yourself
+
+The skills run Node scripts, which also work on their own, in a terminal or a pipeline. From a clone of this repo
+(an installed plugin has the same files under Claude Code's plugin folder):
+
+```bash
+node plugins/test-studio/skills/ts-discover/scripts/discover.mjs --repo=<repo> --url=http://localhost:5000
+```
+
+```bash
+node plugins/test-studio/skills/ts-auth/scripts/sign-in.mjs --repo=<repo> [--status | --forget]
+```
+
+```bash
+node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--page=projects/5] [--depth=quick|standard|deep]
+```
+
+```bash
+node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<rule> --target=<target> --kind=false-positive|by-design --note="<reason>"
+```
+
+- `--url` is needed only to set up a repo that has no `.teststudio/` yet.
+- Give `--page` without its leading slash. Git Bash on Windows turns an argument that starts with `/` into a
+  Windows path.
+- `mark.mjs` takes the issue's `rule` and `target` from the scan's `summary.json`. It also takes `--list`, and
+  `--remove` with `--rule` and `--target`.
+- Ctrl+C stops a scan or discovery after the current page and keeps what it has so far.
+- In a pipeline, set `TS_SESSION_FILE` to a session file kept as a pipeline secret, outside the repo. Scans and
+  discovery use it instead of a saved sign-in.
+
+The scan writes `.teststudio/skill-scans/<id>/` with `summary.json` (also printed on stdout), `report.html` and
+screenshots, and keeps the newest five scans.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | Discovery or the scan failed (the message says why); for sign-in, not signed in. |
+| 2 | A setup problem; the message says what. |
+| 3 | The app isn't answering, the sign-in expired, or no page could be opened. |
+| 4 | Another Test Studio job is running in this repo. |
+| 5 | Stopped; what was found so far is kept. |
+
 ## Layout
 
 - `.claude-plugin/marketplace.json`: this folder is a marketplace with one plugin.

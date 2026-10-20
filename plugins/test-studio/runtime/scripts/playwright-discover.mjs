@@ -22,7 +22,7 @@ const singlePage = arg('single-page', 'false') === 'true';
 const singleClicks = (() => { const raw = arg('clicks'); if (!singlePage || !raw) return []; try { return JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')); } catch { return []; } })();
 // Pages crawled at once, each in its own tab of one signed-in browser context.
 const concurrency = singlePage ? 1 : Math.min(8, Math.max(1, Number.parseInt(arg('concurrency', '3'), 10) || 3));
-// Route rules from the app's Settings, as base64url JSON arrays of path patterns.
+// Route rules from teststudio.json, as base64url JSON arrays of path patterns.
 const routeRules = name => { const raw = arg(name); if (!raw) return []; try { return JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')); } catch { return []; } };
 const includeRoutes = routeRules('include');
 const excludeRoutes = routeRules('exclude');
@@ -210,8 +210,9 @@ const seenViews = new Set();
 // Pages where a step typed a message (with --allow-data-changes), cleaned up once the crawl ends.
 const sentFrom = new Set();
 const pathOf = url => new URL(url).pathname.replace(/\/+$/, '').toLowerCase();
-// Test Studio's Stop button: a "stop" line on stdin ends the crawl after the pages in progress, and the pages found so
-// far are written as usual (with "stopped": true, so the caller knows the crawl didn't cover the whole app).
+// Stopping (Ctrl+C, which runScript passes on): a "stop" line on stdin ends the crawl after the pages in progress, and
+// the pages found so far are written as usual (with "stopped": true, so the caller knows the crawl didn't cover the
+// whole app).
 let stopRequested = false;
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', text => { if (text.includes('stop')) stopRequested = true; });
