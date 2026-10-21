@@ -252,13 +252,26 @@ export async function textCheck(page, { lineLength = false } = {}) {
     // The fixed or sticky box (a non-modal dialog, a sticky header) drawn opaquely at a viewport point, or null. Text
     // under it is covered, not overlapped: it scrolls out from under the box, or the box closes. Only in the viewport.
     const opaque = s => s.backgroundImage !== 'none' || /^rgb\(/.test(s.backgroundColor) || /^rgba\(.*,\s*1\)$/.test(s.backgroundColor);
+    // The open popup (positioned, opaque, controlled by an expanded toggle) an element is in, or null.
+    const popupOf = e => {
+      for (let n = e; n && n !== document.body; n = n.parentElement) {
+        if (!n.id) continue;
+        const s = getComputedStyle(n);
+        if ((s.position === 'absolute' || s.position === 'fixed') && opaque(s) &&
+          document.querySelector(`[aria-expanded="true"][aria-controls~="${CSS.escape(n.id)}"]`)) return n;
+      }
+      return null;
+    };
     const overlayAt = (x, y) => {
       if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
       let painted = false;
       for (let n = document.elementFromPoint(x, y); n && n !== document.body; n = n.parentElement) {
         const s = getComputedStyle(n);
         if (opaque(s)) painted = true;
-        if (s.position === 'fixed' || s.position === 'sticky') return painted ? n : null;
+        // An open popup (a dropdown menu, a listbox: positioned and controlled by an expanded toggle) also covers
+        // what is under it on purpose, until it closes.
+        const popup = s.position === 'absolute' && n.id && document.querySelector(`[aria-expanded="true"][aria-controls~="${CSS.escape(n.id)}"]`);
+        if (s.position === 'fixed' || s.position === 'sticky' || popup) return painted ? n : null;
       }
       return null;
     };
@@ -294,12 +307,33 @@ export async function textCheck(page, { lineLength = false } = {}) {
     }
     // Each line of each element's own text, compared line by line: a wrapped inline element's bounding box spans
     // its neighbours, so whole-element boxes would report text that only sits beside other text.
+    // Lines outside the boxes that clip them (overflow other than visible on the element or an ancestor) are never
+    // drawn there: a line-clamped paragraph keeps rects for the lines it hides, and so does text scrolled out of view.
+    const clipOf = e => {
+      let c = null;
+      for (let n = e; n && n !== document.body; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+        const r = n.getBoundingClientRect();
+        c = c ? { left: Math.max(c.left, r.left), top: Math.max(c.top, r.top), right: Math.min(c.right, r.right), bottom: Math.min(c.bottom, r.bottom) } : r;
+      }
+      return c;
+    };
+    const hidden = (r, c) => c && (r.top >= c.bottom - 1 || r.bottom <= c.top + 1 || r.left >= c.right - 1 || r.right <= c.left + 1);
     const lines = [];
     els.forEach((e, owner) => {
+      const clip = clipOf(e);
       for (const t of e.childNodes) {
         if (t.nodeType !== 3 || !t.textContent.trim()) continue;
         const range = document.createRange(); range.selectNodeContents(t);
-        for (const r of [...range.getClientRects()].slice(0, 20)) if (r.width * r.height > 20) lines.push({ owner, r });
+        for (const line of [...range.getClientRects()].slice(0, 20)) {
+          if (hidden(line, clip)) continue;
+          // Only the part inside the clip is drawn (an ellipsis cell's line runs on under the next cell).
+          const left = clip ? Math.max(line.left, clip.left) : line.left, right = clip ? Math.min(line.right, clip.right) : line.right;
+          const top = clip ? Math.max(line.top, clip.top) : line.top, bottom = clip ? Math.min(line.bottom, clip.bottom) : line.bottom;
+          const r = { left, right, top, bottom, width: right - left, height: bottom - top };
+          if (r.width * r.height > 20) lines.push({ owner, r });
+        }
       }
     });
     lines.sort((a, b) => a.r.top - b.r.top);
@@ -315,6 +349,8 @@ export async function textCheck(page, { lineLength = false } = {}) {
         if (w <= 0 || h <= 0 || w * h < 0.25 * Math.min(a.r.width * a.r.height, b.r.width * b.r.height)) continue;
         const overlay = overlayAt(Math.max(a.r.left, b.r.left) + w / 2, Math.max(a.r.top, b.r.top) + h / 2);
         if (overlay && !(overlay.contains(ea) && overlay.contains(eb))) continue;
+        // One of the two is in an open popup drawn over the other (also where the point is off screen and can't be hit-tested).
+        if (popupOf(ea) !== popupOf(eb)) continue;
         reported.add(b.owner);
         out.overlap.push({ target: cssPath(eb), html: html(eb), rect: doc(b.r),
           summary: 'Its text overlaps the text of ' + cssPath(ea) + ': "' + (ea.innerText || '').trim().slice(0, 50) + '"' });
@@ -440,7 +476,9 @@ export async function tabWalk(page, onStop) {
       e.setAttribute('data-ts-k', String(k));
       const radio = e.tagName === 'INPUT' && e.type === 'radio';
       const mustReach = e.getAttribute('tabindex') !== '-1' && !composite.includes(e.getAttribute('role') || '') && !e.querySelector(FOCUSABLE);
-      window.__tsBase[k] = look(e) + '#' + (e.parentElement ? look(e.parentElement) : '');
+      // The element, its parent and its first descendants: a design system may show focus on a child (Rivet's step
+      // indicator turns crimson and its label underlines while the link itself keeps outline: none).
+      window.__tsBase[k] = [e, e.parentElement, ...[...e.querySelectorAll('*')].slice(0, 6)].map(n => n ? look(n) : '').join('#');
       // Tab stops in the browser's own order (tabIndex 0 or more): what a walk that went round the page reached.
       out.push({ k: k++, sel: cssPath(e), html: html(e), group: radio && e.name ? 'radio:' + e.name : '', mustReach, tabbable: e.tabIndex >= 0 });
     }
@@ -453,7 +491,7 @@ export async function tabWalk(page, onStop) {
     [e, e.parentElement].forEach(n => n && n.getAnimations && n.getAnimations().forEach(a => { try { a.finish(); } catch { } }));
     const r = e.getBoundingClientRect();
     const k = e.hasAttribute('data-ts-k') ? +e.getAttribute('data-ts-k') : -1;
-    const now = window.__ts.look(e) + '#' + (e.parentElement ? window.__ts.look(e.parentElement) : '');
+    const now = [e, e.parentElement, ...[...e.querySelectorAll('*')].slice(0, 6)].map(n => n ? window.__ts.look(n) : '').join('#');
     return { k, sel: window.__ts.cssPath(e), html: window.__ts.html(e), top: r.top + scrollY,
       visible: k < 0 || now !== window.__tsBase[k], dialog: !!e.closest('dialog, [role=dialog], [role=alertdialog]') };
   };
@@ -517,8 +555,10 @@ export async function tabWalk(page, onStop) {
     // With a <base href> elsewhere, "#main" is another page's fragment, and a client router goes there.
     if (after.url.split('#')[0] !== before) { skip.opened = after.url; skip.moved = false; }
   } else if (skip) skip.moved = false;
+  // Controls hidden by the walk itself (a dropdown that closes when focus leaves it) were only reachable while open.
+  const gone = await page.evaluate(() => [...document.querySelectorAll('[data-ts-k]')].filter(e => !window.__ts.visible(e)).map(e => +e.getAttribute('data-ts-k'))).catch(() => []);
   await page.evaluate(() => document.querySelectorAll('[data-ts-k], [data-ts-skip]').forEach(e => { e.removeAttribute('data-ts-k'); e.removeAttribute('data-ts-skip'); })).catch(() => { });
-  return { elements, stops, complete, trapped, skip };
+  return { elements, stops, complete, trapped, skip, gone };
 }
 
 /** A Tab walk's findings, as results in axe's shape (ts-* ids). */
@@ -534,7 +574,8 @@ export function analyzeWalk(walk) {
   if (walk.complete && !walk.trapped) {
     const reached = new Set(walk.stops.map(s => s.k));
     const groups = new Set(walk.elements.filter(e => reached.has(e.k) && e.group).map(e => e.group));
-    for (const e of walk.elements.filter(e => e.mustReach && !reached.has(e.k) && !(e.group && groups.has(e.group))))
+    const gone = new Set(walk.gone || []);
+    for (const e of walk.elements.filter(e => e.mustReach && !reached.has(e.k) && !gone.has(e.k) && !(e.group && groups.has(e.group))))
       add('ts-keyboard-reachable', e, 'Tab never reached this element. Use a native button or link, or add tabindex="0" and handle Enter and Space.');
   }
   const unseen = new Set();
