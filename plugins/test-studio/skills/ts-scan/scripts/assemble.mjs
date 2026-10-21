@@ -99,17 +99,35 @@ function ruleFor(r, rules) {
 /** How marks and the comparison match results across scans: one rule on one element. */
 export const markKey = (ruleId, target) => `${ruleId}|${target}`;
 
+/**
+ * One issue split by the repo's marks: the part on pages a mark covers (with that mark) and the open rest, each null
+ * when empty. A mark matches one rule on one element; with `pages` it covers only those pages, so the same selector
+ * on another page (a generic path like "main > div > p") stays open. A mark without `pages` covers every page.
+ */
+export function splitByMarks(issue, marks) {
+  const key = markKey(issue.ruleId, issue.target);
+  const same = marks.filter(m => markKey(m.ruleId, m.selector) === key);
+  const markFor = page => same.find(m => !m.pages || m.pages.some(p => p.toLowerCase() === page.toLowerCase()));
+  const occurrences = issue.occurrences ?? [];
+  if (!occurrences.length) { const m = same.find(x => !x.pages); return m ? { open: null, marked: issue, mark: m } : { open: issue, marked: null, mark: null }; }
+  const covered = occurrences.filter(o => markFor(o.pagePath)), rest = occurrences.filter(o => !markFor(o.pagePath));
+  return {
+    open: rest.length ? (covered.length ? { ...issue, occurrences: rest } : issue) : null,
+    marked: covered.length ? (rest.length ? { ...issue, occurrences: covered } : issue) : null,
+    mark: covered.length ? markFor(covered[0].pagePath) : null,
+  };
+}
+
 /** The scan's issues split by the repo's marks (.teststudio/marks/*.json) and the standard. */
 export function classify(scan, marks) {
-  const marked = new Set(marks.map(m => markKey(m.ruleId, m.selector)));
   const rule = new Map(scan.rules.map(r => [r.id, r]));
-  const unmarked = i => !marked.has(markKey(i.ruleId, i.target));
-  const open = scan.issues.filter(unmarked), review = scan.review.filter(unmarked);
+  const issues = scan.issues.map(i => splitByMarks(i, marks)), reviews = scan.review.map(i => splitByMarks(i, marks));
+  const open = issues.map(s => s.open).filter(Boolean), review = reviews.map(s => s.open).filter(Boolean);
   return {
     baseline: open.filter(i => countsAgainst(rule.get(i.ruleId), scan.standard)),
     advisory: open.filter(i => !countsAgainst(rule.get(i.ruleId), scan.standard)),
     review,
-    marked: scan.issues.length - open.length + scan.review.length - review.length,
+    marked: [...issues, ...reviews].filter(s => s.marked).length,
   };
 }
 

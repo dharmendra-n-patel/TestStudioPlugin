@@ -138,8 +138,14 @@ it and help fix it.
      `by-design`: it's real, and the team accepts it. The note is their reason, in their words. Ask for it if they
      didn't give one; for a likely false positive they confirm, it's the reason they agreed with.
    - It writes one file in `.teststudio/marks/`. Tell the user it should be committed, so the mark is reviewed and
-     applies to everyone's scans. A marked issue isn't counted as a failure; the latest report is written again and
+     applies to everyone's scans. A marked issue isn't counted as a failure; that scan's report is written again and
      lists it under "Marked by reviewers" with its note.
+   - The mark covers only the pages the scan found the issue on (`pages` in the file), because CSS paths like
+     `#main > div:nth-of-type(2) > p` repeat across pages and a mark on one page must not hide a real issue on
+     another. `--page=<path>[,<path>]` narrows it to some of those pages; `--all-pages` covers every page, only for an
+     element every page shares (site header, navigation) and only when the user's reason holds everywhere.
+   - `--scan=<id>` marks from an earlier scan (still in `skill-scans/`) instead of the latest, so marking an issue
+     found on one page doesn't need that page scanned again.
    - A likely false positive the user rejects: withdraw it with `review.mjs --withdraw`, so it counts again.
    - `--list` shows the marks, and `--remove` (with `--rule` and `--target`) takes one back.
 

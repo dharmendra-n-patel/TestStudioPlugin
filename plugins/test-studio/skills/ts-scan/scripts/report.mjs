@@ -3,7 +3,7 @@
 // One self-contained page, screenshots inlined. The page renders everything from the data block.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { countsAgainst, criteriaFromTags, markKey } from './assemble.mjs';
+import { countsAgainst, criteriaFromTags, markKey, splitByMarks } from './assemble.mjs';
 import { readingOrder, tabOrder } from './screen-reader.mjs';
 
 const here = new URL('../report/', import.meta.url);
@@ -22,20 +22,20 @@ export const label = steps => !steps.length ? 'As loaded' : 'After ' + steps.map
  * false positives (review.json's items: rule, target, reason, source) listed apart. A mark wins over a likely one.
  */
 export function render(scan, marks, dir, tool, likely = []) {
-  const byKey = new Map(marks.map(m => [markKey(m.ruleId, m.selector), m]));
-  const markOf = i => byKey.get(markKey(i.ruleId, i.target));
   const likelyByKey = new Map(likely.map(l => [markKey(l.rule, l.target), l]));
-  const likelyOf = i => !markOf(i) && likelyByKey.get(markKey(i.ruleId, i.target));
+  const likelyOf = i => likelyByKey.get(markKey(i.ruleId, i.target));
   const asIssue = i => ({ ...i, impact: cap(i.impact) });
   const rules = scan.rules.map(r => ({ ...r, impact: cap(r.impact), criteria: criteriaFromTags(r.tags), level: level(r.tags), aiWhy: null, aiFix: null }));
-  const counted = i => !markOf(i) && !likelyOf(i);
-  const issues = scan.issues.filter(counted), review = scan.review.filter(counted);
-  const all = [...scan.issues.map(i => [i, false]), ...scan.review.map(i => [i, true])];
-  const marked = all.filter(([i]) => markOf(i)).map(([i, needsReview]) => {
-    const m = markOf(i);
-    return { issue: asIssue(i), needsReview, kind: m.kind, kindLabel: m.kind === 'FalsePositive' ? 'False positive' : 'By design', note: m.note ?? null, markedBy: null };
+  // A page-scoped mark covers only its pages: the rest of the issue stays open (see splitByMarks).
+  const split = [...scan.issues.map(i => [splitByMarks(i, marks), false]), ...scan.review.map(i => [splitByMarks(i, marks), true])];
+  const open = split.filter(([s]) => s.open).map(([s, needsReview]) => [s.open, needsReview]);
+  const counted = ([i]) => !likelyOf(i);
+  const issues = open.filter(x => !x[1] && counted(x)).map(([i]) => i), review = open.filter(x => x[1] && counted(x)).map(([i]) => i);
+  const marked = split.filter(([s]) => s.marked).map(([s, needsReview]) => {
+    const m = s.mark;
+    return { issue: asIssue(s.marked), needsReview, kind: m.kind, kindLabel: m.kind === 'FalsePositive' ? 'False positive' : 'By design', note: m.note ?? null, markedBy: null };
   });
-  const likelyList = all.filter(([i]) => likelyOf(i)).map(([i, needsReview]) => {
+  const likelyList = open.filter(([i]) => likelyOf(i)).map(([i, needsReview]) => {
     const l = likelyOf(i);
     return { issue: asIssue(i), needsReview, reason: l.reason, source: l.source ?? null };
   });
