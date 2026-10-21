@@ -69,8 +69,10 @@ await run(async () => {
   const foundOn = [...new Set(found.flatMap(i => (i.occurrences ?? []).map(o => o.pagePath.toLowerCase())))];
   let pages = null;
   if (!has('all-pages')) {
-    const wanted = arg('page')?.split(',').map(p => '/' + p.trim().replace(/^\//, '').toLowerCase()).filter(p => p !== '/');
-    pages = [...new Set(wanted?.length ? wanted : foundOn)].sort();
+    // Empty entries dropped before the leading "/" goes on, so "/" (the home page) stays a page of its own.
+    const wanted = arg('page')?.split(',').map(p => p.trim()).filter(Boolean).map(p => '/' + p.replace(/^\//, '').toLowerCase());
+    if (wanted && !wanted.length) throw new UserError(2, 'Give --page a page (--page=about, or --page=/ for the home page), or leave it out to mark the pages the scan found the issue on.');
+    pages = [...new Set(wanted ?? foundOn)].sort();
     const missing = pages.filter(p => !foundOn.includes(p));
     if (missing.length) throw new UserError(2, `Scan ${latest} didn't find ${rule} on ${target} on ${missing.join(', ')}; it found it on ${foundOn.join(', ')}.`);
     if (!pages.length) throw new UserError(2, 'The scan has no page for this issue; give --all-pages to mark it everywhere.');

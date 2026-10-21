@@ -142,7 +142,8 @@ it and help fix it.
      lists it under "Marked by reviewers" with its note.
    - The mark covers only the pages the scan found the issue on (`pages` in the file), because CSS paths like
      `#main > div:nth-of-type(2) > p` repeat across pages and a mark on one page must not hide a real issue on
-     another. `--page=<path>[,<path>]` narrows it to some of those pages; `--all-pages` covers every page, only for an
+     another. `--page=<path>[,<path>]` narrows it to some of those pages (the home page is `--page=/`, which Git
+     Bash rewrites unless the command starts with `MSYS_NO_PATHCONV=1`); `--all-pages` covers every page, only for an
      element every page shares (site header, navigation) and only when the user's reason holds everywhere.
    - `--scan=<id>` marks from an earlier scan (still in `skill-scans/`) instead of the latest, so marking an issue
      found on one page doesn't need that page scanned again.
