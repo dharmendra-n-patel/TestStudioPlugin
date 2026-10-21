@@ -238,13 +238,37 @@ export async function textCheck(page, { lineLength = false } = {}) {
       for (let n = e; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') return true;
       return false;
     };
+    // Inside a visually hidden wrapper (the sr-only pattern on a parent, as in <div class="sr-only"><table>): a table
+    // won't shrink to 1px itself, so its cells keep their size but are clipped away and never drawn.
+    const clippedAway = e => {
+      for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (/rect\(0/.test(s.clip) || /inset\(50%/.test(s.clipPath)) return true;
+        const r = n.getBoundingClientRect();
+        if ((r.width <= 1 || r.height <= 1) && /hidden|clip/.test(s.overflowX + s.overflowY)) return true;
+      }
+      return false;
+    };
+    // The fixed or sticky box (a non-modal dialog, a sticky header) drawn opaquely at a viewport point, or null. Text
+    // under it is covered, not overlapped: it scrolls out from under the box, or the box closes. Only in the viewport.
+    const opaque = s => s.backgroundImage !== 'none' || /^rgb\(/.test(s.backgroundColor) || /^rgba\(.*,\s*1\)$/.test(s.backgroundColor);
+    const overlayAt = (x, y) => {
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
+      let painted = false;
+      for (let n = document.elementFromPoint(x, y); n && n !== document.body; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        if (opaque(s)) painted = true;
+        if (s.position === 'fixed' || s.position === 'sticky') return painted ? n : null;
+      }
+      return null;
+    };
     const els = [];
     for (const e of document.body.querySelectorAll('*')) {
       if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|svg|SVG|OPTION)$/.test(e.tagName)) continue;
       if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
       // Inert content is the page behind an open modal dialog: the dialog is drawn over it on purpose.
       if (!visible(e) || e.closest('[aria-hidden="true"], [inert]')) continue;
-      if (srOnly(e, getComputedStyle(e))) continue;
+      if (srOnly(e, getComputedStyle(e)) || clippedAway(e)) continue;
       if (offScreen(e)) continue;
       els.push(e);
       if (els.length >= 800) break;
@@ -289,6 +313,8 @@ export async function textCheck(page, { lineLength = false } = {}) {
         if (ea.contains(eb) || eb.contains(ea)) continue;
         const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), h = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
         if (w <= 0 || h <= 0 || w * h < 0.25 * Math.min(a.r.width * a.r.height, b.r.width * b.r.height)) continue;
+        const overlay = overlayAt(Math.max(a.r.left, b.r.left) + w / 2, Math.max(a.r.top, b.r.top) + h / 2);
+        if (overlay && !(overlay.contains(ea) && overlay.contains(eb))) continue;
         reported.add(b.owner);
         out.overlap.push({ target: cssPath(eb), html: html(eb), rect: doc(b.r),
           summary: 'Its text overlaps the text of ' + cssPath(ea) + ': "' + (ea.innerText || '').trim().slice(0, 50) + '"' });
