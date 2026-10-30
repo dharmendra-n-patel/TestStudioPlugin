@@ -2,6 +2,9 @@
 // so they use only what INIT_SCRIPT puts on window.__ts, never variables from this module. Rule ids ("ts-…") must
 // match the ts-scan skill's custom-rules.json, which holds their text and WCAG tags.
 
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
 export const MAX_TABS = 150;
 // Tabs that may leave focus on one element before it counts as stuck there: more than a date and time field has parts.
 const MAX_SAME_STOP = 10;
@@ -75,8 +78,32 @@ export const INIT_SCRIPT = `(() => {
 /** Live-region text since the last read, cleared as it's read. */
 export const readLive = page => page.evaluate(() => { const l = window.__tsLive || []; window.__tsLive = []; return l; }).catch(() => []);
 
-/** axe-core on the whole document: violations, incomplete (needs review) and the rules that passed. */
+/**
+ * Lets axe check inside the page's iframes from the app's own host (any port: a chat widget served by another local
+ * app), not third-party embeds. axe answers only same-origin frames running its own version, so each such frame gets
+ * our axe again when the app loaded another one, and every frame involved allows the others' origins.
+ */
+async function shareAxeWithFrames(page) {
+  const urlOf = f => { try { return new URL(f.url()); } catch { return null; } };
+  const main = page.mainFrame(), host = urlOf(main)?.hostname;
+  const frames = page.frames().filter(f => f !== main && urlOf(f)?.hostname === host);
+  if (!frames.length) return;
+  const version = await main.evaluate(() => window.axe?.version).catch(() => null);
+  if (!version) return;
+  const origins = [...new Set([main, ...frames].map(f => urlOf(f).origin))];
+  for (const frame of frames) {
+    if (await frame.evaluate(() => window.axe?.version).catch(() => null) !== version) {
+      axeSource ??= readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+      await frame.evaluate(axeSource).catch(() => { });
+    }
+  }
+  for (const frame of [main, ...frames]) await frame.evaluate(o => window.axe?.configure({ allowedOrigins: o }), origins).catch(() => { });
+}
+let axeSource;
+
+/** axe-core on the whole document and its iframes from the app's host: violations, incomplete (needs review) and the rules that passed. */
 export async function runAxe(page, tags) {
+  await shareAxeWithFrames(page);
   return page.evaluate(async tags => {
     if (!window.axe) return { missing: true };
     const r = await axe.run(document, { runOnly: { type: 'tag', values: tags }, resultTypes: ['violations', 'incomplete'], elementRef: true });
