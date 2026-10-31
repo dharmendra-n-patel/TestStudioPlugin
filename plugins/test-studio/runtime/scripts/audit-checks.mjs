@@ -120,12 +120,14 @@ export async function hoverContent(page) {
     }
     return k;
   }, MAX_HOVERS).catch(() => 0);
-  // What's drawn over the page (positioned, or a tooltip by role or class) and visible now.
+  // What's drawn over the page (positioned, or a tooltip by role or class) and visible now. Visually hidden text (the
+  // sr-only pattern is position: absolute too) is never seen, so it isn't content shown on hover.
   const shownNow = () => page.evaluate(() => {
-    const { cssPath, html, visible } = window.__ts;
+    const { cssPath, html, visible, srOnly } = window.__ts;
     return [...document.querySelectorAll('body *')].filter(e => {
       if (!visible(e) || e.hasAttribute('data-ts-h')) return false;
       const s = getComputedStyle(e);
+      if (srOnly(e, s)) return false;
       return (s.position === 'absolute' || s.position === 'fixed' || e.getAttribute('role') === 'tooltip' || /tooltip|popover/i.test(e.className))
         && (e.innerText || '').trim().length > 0 && !e.closest('[aria-hidden="true"]');
     }).map(e => ({ sel: cssPath(e), html: html(e), text: e.innerText.replace(/\s+/g, ' ').trim().slice(0, 60) }));
@@ -134,8 +136,10 @@ export async function hoverContent(page) {
   const away = async () => { await page.mouse.move(1, 1); await page.keyboard.press('Escape').catch(() => { }); await page.waitForTimeout(150); };
 
   await away();
-  const before = new Set((await shownNow()).map(x => x.sel));
   for (let k = 0; k < controls; k++) {
+    // What's shown with nothing hovered, taken again for each control: content that loads late (a chat widget's
+    // button) would otherwise look like it appeared on hover.
+    const before = new Set((await shownNow()).map(x => x.sel));
     const trigger = page.locator(`[data-ts-h="${k}"]`);
     try { await trigger.hover({ timeout: 2000 }); } catch { continue; }
     await page.waitForTimeout(400);
