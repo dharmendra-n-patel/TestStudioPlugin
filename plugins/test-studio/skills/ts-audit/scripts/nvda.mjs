@@ -2,9 +2,10 @@
 // level, which writes everything it says to %TEMP%\nvda.log, and put back as it was afterwards: restarted with its own
 // settings if it was running, quit if it wasn't. It listens silently: started with a copy of the user's settings
 // (%TEMP%\nvda-silent) whose voice is "No speech", which still logs what it would have said. The log level and the
-// settings folder are command-line options, so NVDA's saved settings never change. While it listens, the Settings
-// window is closed and Do Not Disturb is on (off again afterwards if it was off), so nothing takes the foreground
-// from the scan's browser.
+// settings folder are command-line options, so NVDA's saved settings never change. Windows opens its Settings
+// app (Accessibility) whenever nvda.exe runs; it's closed once NVDA is up and again once it's put back, and Do Not
+// Disturb is on while NVDA listens (off again afterwards if it was off), so nothing takes the foreground from the
+// scan's browser.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -41,17 +42,14 @@ const launch = (exe, args) => {
   spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath ${quote(exe)} -ArgumentList ${args.map(quote).join(',')}`], { stdio: 'ignore', timeout: 20000 });
 };
 
-// Before NVDA listens: closes Windows Settings (Windows won't hand the foreground from it to the scan's browser, so
-// NVDA keeps reading Settings; minimized, Windows brings it back to the front), and turns on Do Not Disturb (a
-// notification takes the foreground too). Do Not Disturb is the shell's WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED state: 0 off, 1 priority only, 2 alarms
+// Turns on Do Not Disturb before NVDA listens (a notification takes the foreground from the scan's browser), or sets
+// it to TS_DND. It's the shell's WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED state: 0 off, 1 priority only, 2 alarms
 // only. Prints what it was, so it can be put back.
 const QUIET = `
 Add-Type -Namespace TS -Name Q -MemberDefinition @'
 [DllImport("ntdll.dll")] public static extern int NtQueryWnfStateData(ref ulong name, System.IntPtr type, System.IntPtr id, out uint stamp, byte[] buf, ref uint size);
 [DllImport("ntdll.dll")] public static extern int NtUpdateWnfStateData(ref ulong name, byte[] buf, uint size, System.IntPtr type, System.IntPtr scope, uint stamp, uint check);
 '@
-# Settings saves each change as it's made, so closing it loses nothing.
-if (-not $env:TS_DND) { Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
 $name = [uint64]'0x0D83063EA3BF1C75'
 $buf = New-Object byte[] 4; $size = [uint32]4; $stamp = [uint32]0
 if ([TS.Q]::NtQueryWnfStateData([ref]$name, [IntPtr]::Zero, [IntPtr]::Zero, [ref]$stamp, $buf, [ref]$size) -ne 0) { exit 1 }
@@ -64,6 +62,12 @@ const quiet = dnd => {
   const ps = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', QUIET], { encoding: 'utf8', env: { ...process.env, TS_DND: dnd ?? '' }, timeout: 20000 });
   return ps.status === 0 ? Number(ps.stdout.trim()) : null;
 };
+
+// Windows opens Settings (Accessibility) about a second after nvda.exe runs (even to quit NVDA), and won't hand the
+// foreground from it to the scan's browser (nor keep it minimized), so NVDA would read Settings. It saves each change
+// as it's made, so closing it loses nothing.
+const closeSettings = () => spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+  'Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue'], { stdio: 'ignore', timeout: 20000 });
 
 /** A copy of the user's NVDA settings (add-ons and profiles too, so NVDA says what it would for them) with no voice. */
 function silentConfig() {
@@ -91,7 +95,7 @@ export async function startListening(exe) {
   const args = ['-c', silentConfig(), '--log-level=12'];
   launch(exe, was ? ['-r', ...args] : args);
   // NVDA writes a new log when it starts; give it time to load before anything it should hear.
-  for (let i = 0; i < 20; i++) { await wait(1000); if (i >= 6 && running() && existsSync(LOG()) && /NVDA initialized/.test(readFileSync(LOG(), 'utf8'))) return { exe, was, dnd }; }
+  for (let i = 0; i < 20; i++) { await wait(1000); if (i >= 6 && running() && existsSync(LOG()) && /NVDA initialized/.test(readFileSync(LOG(), 'utf8'))) { closeSettings(); return { exe, was, dnd }; } }
   if (dnd === 0) quiet(0);
   return null;
 }
@@ -101,6 +105,7 @@ export async function stopListening(listening) {
   launch(listening.exe, listening.was ? ['-r'] : ['-q']);
   if (listening.dnd === 0) quiet(0);
   await wait(3000);
+  closeSettings();
 }
 
 /**
