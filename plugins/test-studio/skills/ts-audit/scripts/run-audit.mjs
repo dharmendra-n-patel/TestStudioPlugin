@@ -1,6 +1,9 @@
 // The ts-audit skill's one entry point. Claude runs it and reads the summary; it never drives the browser itself.
 //
-//   node run-audit.mjs [--repo=<dir>] [--page=path] [--nvda]
+//   node run-audit.mjs [--repo=<dir>] [--page=path] [--nvda] [--device="iPhone 15"]
+//
+// --device audits in that one Playwright device profile only, with every check a device setup can run, instead of
+// the seven setups.
 //
 // Finds what this machine can test with (Chrome, Edge, Playwright's Firefox and WebKit, NVDA), scans the pages in
 // each setup it can run (desktop, and phone and tablet emulation), with the audit's extra checks, and writes
@@ -16,7 +19,7 @@ import { nvdaPath, screenLocked, startListening, stopListening, spokenLines, tra
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
 const scanScripts = new URL('../../ts-scan/scripts/', import.meta.url);
 const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering, initRepo } = await import(new URL('repo.mjs', runtime));
-const { ensurePackages, runScript } = await import(new URL('runtime.mjs', runtime));
+const { ensurePackages, runScript, deviceProfile } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
 const { pagesToCheck, scanTargets } = await import(new URL('pages.mjs', runtime));
@@ -33,9 +36,12 @@ const writeJson = (file, value) => { writeFileSync(file + '.tmp', JSON.stringify
  * The setups an audit can run, in order. The desktop setup in the app's browser runs every check; the others are
  * quick (one click deep) and leave out what only Chromium does or what a desktop zoom tests. Device profiles are
  * Playwright's: WebKit stands in for Safari, Chromium for Chrome on Android. Neither is the real phone or its screen
- * reader.
+ * reader. With `device` ({ name, browser }, from --device), that device alone, at standard depth.
  */
-function setups(primary) {
+function setups(primary, device) {
+  const engineName = b => isChromium(b) ? 'Chromium' : b === 'webkit' ? 'WebKit' : 'Firefox';
+  if (device) return [{ id: 'device', label: `${device.name}, ${engineName(device.browser)} emulation`, browser: device.browser, device: device.name, full: true }]
+    .map(s => ({ ...s, keyboard: isChromium(s.browser) }));
   const android = isChromium(primary) ? primary : 'chrome';
   return [
     { id: 'desktop', label: `Desktop, ${{ chrome: 'Chrome', msedge: 'Edge', chromium: 'Chromium' }[primary] ?? primary}`, browser: primary, full: true },
@@ -55,9 +61,10 @@ await run(async () => {
   const { baseUrl, standard, browser } = settings;
   lockRepo(repo);
   const what = arg('page') ? '/' + arg('page').replace(/^\//, '') : 'the discovered pages';
-  const progress = startProgress(repo, `accessibility audit of ${what} at ${baseUrl}`);
+  const progress = startProgress(repo, `accessibility audit of ${what} at ${baseUrl}${arg('device') ? ` on ${arg('device')}` : ''}`);
 
   ensurePackages();
+  const device = arg('device') ? deviceProfile(arg('device'), browser) : null;
   initRepo(repo); // adds audits/ to .teststudio/.gitignore in a repo set up before audits existed
   checkRepo(repo);
   const found = resolveSession(repo, baseUrl);
@@ -90,7 +97,7 @@ await run(async () => {
 
   const runs = [], skipped = [], events = [];
   let speech = [], stopped = false;
-  const plan = setups(browser);
+  const plan = setups(browser, device);
   for (const [n, setup] of plan.entries()) {
     const available = engines[setup.browser];
     if (available !== true) { skipped.push({ setup, reason: `${setup.browser} can't be started here (${available ?? 'unknown'}).` }); continue; }
@@ -99,7 +106,8 @@ await run(async () => {
     process.stderr.write(`Setup ${n + 1} of ${plan.length}: ${setup.label}\n`);
 
     // NVDA listens to the desktop setup only, in a visible window kept in front, which a locked screen doesn't allow.
-    if (setup.full && listen && nvda && screenLocked()) nvdaReason = 'The Windows screen was locked, so no window could be in front for NVDA to follow. Unlock it and keep it unlocked while the audit runs.';
+    if (setup.full && listen && nvda && !nvdaReason && !isChromium(setup.browser)) nvdaReason = `NVDA listens only to Chrome, Edge or Chromium here, and ${setup.label} runs in ${setup.browser}.`;
+    if (setup.full && listen && nvda && !nvdaReason && screenLocked()) nvdaReason = 'The Windows screen was locked, so no window could be in front for NVDA to follow. Unlock it and keep it unlocked while the audit runs.';
     const listening = setup.full && listen && nvda && !nvdaReason && isChromium(setup.browser) ? await startListening(nvda) : null;
     if (setup.full && listen && nvda && !nvdaReason && !listening) nvdaReason = 'NVDA didn\'t start with its speech log.';
 
@@ -109,7 +117,7 @@ await run(async () => {
     const input = {
       baseUrl, pages: scanTargets(pages), storageState: session, loginPath: null, signedIn: !!session,
       allowDataChanges, keepDestructiveGuard: true, exclude: settings.excludeRoutes,
-      checks: { crawl: checks.crawl !== false, keyboard: setup.keyboard && checks.keyboard !== false, uiCheck: !!setup.full && checks.uiCheck !== false, tree: setup.keyboard && checks.tree !== false },
+      checks: { crawl: checks.crawl !== false, keyboard: setup.keyboard && checks.keyboard !== false, uiCheck: !!setup.full && !setup.device && checks.uiCheck !== false, tree: setup.keyboard && checks.tree !== false },
       depth: setup.full ? 'standard' : 'quick', outDir, headless: !listening, foreground: !!listening,
       audit: true, device: setup.device ?? null,
     };
@@ -147,7 +155,7 @@ await run(async () => {
   const marksDir = join(ts, 'marks');
   const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => readJson(join(marksDir, f))) : [];
   const audit = combine({
-    header: { audit: id, appName: new URL(baseUrl).host, baseUrl, standard, startedUtc: started.toISOString(), durationMs: Date.now() - started.getTime(),
+    header: { audit: id, appName: new URL(baseUrl).host, baseUrl, standard, device: device?.name ?? null, startedUtc: started.toISOString(), durationMs: Date.now() - started.getTime(),
       signedIn: !!session, mode: allowDataChanges ? 'Data changes allowed' : 'Read-only', pages: scanTargets(pages).map(p => p.view ? `${p.path} › ${p.view}` : p.path), stopped },
     runs, skipped, marks, allowDataChanges,
     nvda: { listened: !nvdaReason, reason: nvdaReason, transcript: said },
@@ -158,7 +166,7 @@ await run(async () => {
 
   // The summary Claude reads: counts, each criterion's status, and the issues with where they were found.
   const summary = {
-    audit: id, folder: relative(repo, auditDir), report: join(auditDir, 'audit.html'), baseUrl, standard, signedIn: !!session, mode: audit.mode, stopped,
+    audit: id, folder: relative(repo, auditDir), report: join(auditDir, 'audit.html'), baseUrl, standard, device: audit.device, signedIn: !!session, mode: audit.mode, stopped,
     pages: audit.pages,
     setups: audit.setups.map(s => s.ran ? { setup: s.label, ran: true, states: s.states, failing: s.failing, toReview: s.toReview, report: join(auditDir, s.report) } : { setup: s.label, ran: false, reason: s.reason }),
     counts: audit.counts,

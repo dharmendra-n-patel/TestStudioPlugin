@@ -45,10 +45,14 @@ explain it and help fix it.
    scan:
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path] [--nvda]
+   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path] [--nvda] [--device="iPhone 15"]
    ```
 
    - `--page` as in the ts-scan skill (without its leading slash).
+   - `--device` when the user wants the audit on one phone or tablet: that Playwright device profile alone, at
+     standard depth, instead of the seven setups. Names as in the ts-scan skill's `--device`. Criteria only a desktop
+     checks (content on hover, zoom, reflow and text spacing) are then "Not tested here", and NVDA listens only when
+     the device runs in Chrome or Edge (Android profiles).
    - Follow it with the Monitor tool, exactly as the ts-scan skill does (`runtime/lib/watch.mjs`), and pass each
      event on as one short line.
    - The setups, each skipped when its browser can't start: desktop in the app's browser (`browser` in

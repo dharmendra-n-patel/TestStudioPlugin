@@ -216,8 +216,9 @@
   const pill = i => `<span class="pill" style="color:${color(i)};background:${bg(i)}">${esc(i)}</span>`;
   const when = new Date(S.startedUtc);
   // Scans before the browser was recorded ran in Chromium. Firefox and WebKit have no keyboard checks or tree.
-  const browser = S.browser || 'Chromium';
+  const browser = ({ chrome: 'Chrome', msedge: 'Edge', chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' })[S.browser] || S.browser || 'Chromium';
   const chromiumOnly = browser === 'Firefox' || browser === 'WebKit';
+  const where = S.device ? `${browser}, emulating ${S.device}` : browser;
   const rules =Object.fromEntries(S.rules.map(r => [r.id, r]));
   const states = Object.fromEntries(S.states.map(s => [s.id, s]));
   const pagesOf = list => [...new Set(list.flatMap(i => i.occurrences.map(o => o.pagePath)))];
@@ -239,7 +240,7 @@
       <div><dt>Scanned</dt><dd>${esc(when.toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }))}</dd></div>
       <div><dt>Standard</dt><dd>${esc(D.standard)}</dd></div>
       <div><dt>Mode</dt><dd>${esc(S.mode)}</dd></div>
-      <div><dt>Engine</dt><dd>axe-core ${esc(S.axeVersion)}, ${chromiumOnly ? '' : 'keyboard, '}layout and clickable-area checks, in ${esc(browser)}</dd></div>
+      <div><dt>Engine</dt><dd>axe-core ${esc(S.axeVersion)}, ${chromiumOnly ? '' : 'keyboard, '}layout and clickable-area checks, in ${esc(where)}</dd></div>
     </dl>`;
 
   // The verdict: failures of the scan's standard decide it; best practices (and 2.2 additions, under 2.1) are advisory.
@@ -410,10 +411,10 @@
   }
 
   sections.push(['method', 'Method and limits', `<div class="method"><h2>Method and limits</h2>
-    <p>Test Studio opened each page discovered on the live app in ${esc(browser)} and ran axe-core ${esc(S.axeVersion)} with the WCAG 2.0, 2.1 and 2.2 A/AA rules and best practices.
+    <p>Test Studio opened each page discovered on the live app in ${esc(where)} and ran axe-core ${esc(S.axeVersion)} with the WCAG 2.0, 2.1 and 2.2 A/AA rules and best practices.
     It then clicked every control that acts on the page itself (buttons, disclosures, tabs, menus, dialog triggers, checkboxes${S.mode === 'Read-only' ? '' : ', and submit buttons'}), up to two clicks deep,
     and checked each new UI state again. Links to other pages were covered by discovery. Confirmation dialogs were dismissed.${S.mode === 'Read-only' ? ' This was a read-only scan: submit buttons and buttons such as Delete or Save were not clicked.' : ''}</p>
-    <p>On each page as loaded, it also rendered the page at 320 px (reflow), 640 px (as 200% zoom) and with increased text spacing, looking for text that is cut off, overlaps other text or scrolls sideways; checked target sizes and elements that look clickable but are not controls${chromiumOnly ? `. The keyboard checks and the accessibility tree need Chrome, Edge or Chromium, so this ${esc(browser)} scan did not press Tab through the page, check dialog focus or save the tree. Rules from these checks start with “ts-”.</p>` : `; and saved the browser accessibility tree, from which the Screen reader section is made (an approximation of what NVDA says, not a recording). It also pressed Tab through every stop to check that controls can be reached, that focus doesn't get stuck and that it is visible, and tried the skip link. For each dialog a click opened, it checked that focus moved into the dialog, stayed inside a modal one, and that Escape closed it. Rules from these checks start with “ts-”.</p>`}
+    <p>On each page as loaded, it also ${S.device ? `checked the ${esc(S.device)} screen as it is (the zoom, reflow and text-spacing check is a desktop check, not run on a device);` : 'rendered the page at 320 px (reflow), 640 px (as 200% zoom) and with increased text spacing, looking for text that is cut off, overlaps other text or scrolls sideways;'} checked target sizes and elements that look clickable but are not controls${chromiumOnly ? `. The keyboard checks and the accessibility tree need Chrome, Edge or Chromium, so this ${esc(browser)} scan did not press Tab through the page, check dialog focus or save the tree. Rules from these checks start with “ts-”.</p>` : `; and saved the browser accessibility tree, from which the Screen reader section is made (an approximation of what NVDA says, not a recording). It also pressed Tab through every stop to check that controls can be reached, that focus doesn't get stuck and that it is visible, and tried the skip link. For each dialog a click opened, it checked that focus moved into the dialog, stayed inside a modal one, and that Escape closed it. Rules from these checks start with “ts-”.</p>`}
     <p>Automated testing finds only some accessibility barriers. It cannot judge whether alt text is meaningful, whether every task can be completed with a keyboard alone, whether the focus order makes sense, or how a screen reader announces changes. Conformance with ${esc(D.standard)} needs a manual review as well${D.unreviewed ? ', which this local scan has not had.' : ': the criteria table shows which criteria reviewers have decided.'}</p>
     ${S.skipped.length ? `<details><summary>${plural(S.skipped.length, 'control')} not clicked</summary><ul>${S.skipped.map(s => `<li>${esc(s)}</li>`).join('')}</ul></details>` : ''}</div>`]);
 

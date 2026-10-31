@@ -67,10 +67,12 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 | "Scan /projects/5" | Discovers that page and its views (without crawling the rest of the app), then scans them. |
 | "Quick scan of /projects/5" | The same with `quick` depth (see below): a fast check. |
 | "Deep scan of the app" | `deep` depth: a screenshot of every failing element. |
+| "Scan /projects/5 on an iPhone 15" | Emulates that device (one of Playwright's device profiles: screen, touch, user agent and browser engine) instead of a desktop window. iPhones and iPads run in WebKit, Android devices in Chrome or Edge. Compared only with scans of the same device. |
 | "What does a screen reader say on the Sources view?" | Shows the reading order (what the down arrow reads) or the Tab order of that page or UI state, from the latest scan, with problems marked. |
 | "Any screen reader problems on /projects/5?" | Lists each line with a problem once, with where it's heard. |
 | "What's new since the last scan?" | Compares with the last comparable scan: new issues, and issues no longer found. |
 | "Audit /projects/5", "full audit of the app" | Scans in every setup the machine supports (desktop Chrome or Edge, Firefox, WebKit, iPhone, iPad and Android emulation), with the audit's extra checks, and reports all 55 WCAG 2.2 A and AA criteria. Setups whose browser isn't installed are listed as not run. |
+| "Audit /projects/5 on a Pixel 7" | The audit in that one device only, instead of every setup. |
 | "Audit /projects/5 with NVDA" | The same, with NVDA listening to the desktop setup in a visible window (Windows, NVDA installed). Keep off the keyboard and mouse until it's done; the report has what NVDA said. |
 | "Fix the top issues" | Finds each issue's source, fixes it, and rescans only the pages involved. |
 | "Yes, that's a false positive" | Confirms a likely false positive (see below): it becomes a mark. |
@@ -121,7 +123,7 @@ the pages with one.
 | `deep` | Up to ten clicks deep | On | Every failing element |
 
 A quick scan is compared only with earlier quick scans; standard and deep scans are compared with each other.
-Scans are compared only when the app's URL, the standard and the browser engine match too.
+Scans are compared only when the app's URL, the standard, the browser engine and the device (or none) match too.
 
 ### Settings
 
@@ -152,7 +154,7 @@ node plugins/test-studio/skills/ts-auth/scripts/sign-in.mjs --repo=<repo> [--sta
 ```
 
 ```bash
-node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--page=projects/5] [--depth=quick|standard|deep]
+node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--page=projects/5] [--depth=quick|standard|deep] [--device="iPhone 15"]
 ```
 
 ```bash
@@ -160,10 +162,12 @@ node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<r
 ```
 
 ```bash
-node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--page=projects/5] [--nvda]
+node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--page=projects/5] [--nvda] [--device="Pixel 7"]
 ```
 
 - `--url` is needed only to set up a repo that has no `.teststudio/` yet.
+- `--device` takes a Playwright device profile name, in any case; an unknown name lists the close ones. A device scan
+  skips the UI check, and in WebKit (iPhones, iPads) the keyboard checks and the accessibility tree.
 - Give `--page` without its leading slash. Git Bash on Windows turns an argument that starts with `/` into a
   Windows path.
 - `mark.mjs` takes the issue's `rule` and `target` from the scan's `summary.json`. It also takes `--list`, and
@@ -180,7 +184,7 @@ node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--
 The scan writes `.teststudio/skill-scans/<id>/` with `summary.json` (also printed on stdout), `report.html` and
 screenshots, and keeps the newest five scans. The audit writes `.teststudio/audits/<id>/` with `audit.json` (its
 summary is printed on stdout), `audit.html` and a folder per setup with that setup's `scan.json` and `report.html`,
-and keeps the newest three audits. Its Firefox and WebKit setups need Playwright's own builds, a separate download:
+and keeps the newest three audits. Its Firefox and WebKit setups, and any iPhone or iPad scan, need Playwright's own builds, a separate download:
 `node node_modules/playwright-core/cli.js install firefox webkit` in `plugins/test-studio/runtime`.
 
 | Exit code | Meaning |

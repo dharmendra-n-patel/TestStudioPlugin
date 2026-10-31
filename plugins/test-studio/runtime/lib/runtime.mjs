@@ -2,9 +2,10 @@
 // never npx), then reused. Playwright drives the installed Chrome or Edge, so no browser is downloaded.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { UserError } from './repo.mjs';
+import { UserError, isChromium } from './repo.mjs';
 import { noteActive } from './progress.mjs';
 
 export const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -20,6 +21,25 @@ export function ensurePackages() {
   // One command line through the shell: npm is a .cmd script on Windows.
   const npm = spawnSync('npm install --no-audit --no-fund --loglevel=error', { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', shell: true });
   if (npm.status !== 0) throw new UserError(2, `Installing the skills' packages failed (npm install in ${ROOT}). ${(npm.stderr || npm.error?.message || '').trim()}`);
+}
+
+/**
+ * A Playwright device profile by name, in any case ("iphone 15" is "iPhone 15"), and the browser it runs in: WebKit for
+ * iPhones and iPads, the app's browser (`primary`) or Chrome for Chromium profiles. Needs the packages installed.
+ */
+export function deviceProfile(name, primary) {
+  const { devices } = createRequire(join(ROOT, 'package.json'))('@playwright/test');
+  const names = Object.keys(devices);
+  const wanted = name.trim().toLowerCase();
+  const found = names.find(n => n.toLowerCase() === wanted);
+  if (!found) {
+    const words = wanted.split(/\s+/);
+    const like = w => names.filter(n => !/landscape/i.test(n) && w.every(x => n.toLowerCase().includes(x)));
+    const near = (like(words).length ? like(words) : like(words.slice(0, 1))).slice(-10); // the newest, listed last
+    throw new UserError(2, `Playwright has no device profile called "${name}".${near.length ? ` Similar: ${near.join(', ')}.` : ''}`);
+  }
+  const engine = devices[found].defaultBrowserType;
+  return { name: found, browser: engine === 'chromium' ? (isChromium(primary) ? primary : 'chrome') : engine };
 }
 
 /**

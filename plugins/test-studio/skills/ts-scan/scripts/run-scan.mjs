@@ -1,6 +1,9 @@
 // The ts-scan skill's one entry point. Claude runs it and reads the summary; it never drives the browser itself.
 //
-//   node run-scan.mjs [--repo=<dir>] [--page=path] [--depth=quick|standard|deep]
+//   node run-scan.mjs [--repo=<dir>] [--page=path] [--depth=quick|standard|deep] [--device="iPhone 15"]
+//
+// --device emulates one of Playwright's device profiles (screen, touch, user agent, and its browser engine) instead of
+// a 1280×800 desktop window.
 //
 // Reads .teststudio/teststudio.json and pages.json (with --page, discovering that page and its views into it first), runs a11y-scan.mjs from the skills' runtime
 // (destructive guard always on), assembles and compares the result, and writes .teststudio/skill-scans/<id>/
@@ -14,7 +17,7 @@ import { writeReport } from './report.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
 const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering } = await import(new URL('repo.mjs', runtime));
-const { ensurePackages, runScript } = await import(new URL('runtime.mjs', runtime));
+const { ensurePackages, runScript, deviceProfile } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
 const { pagesToCheck, scanTargets } = await import(new URL('pages.mjs', runtime));
@@ -28,14 +31,17 @@ await run(async () => {
   const repo = requireRepo(arg('repo'));
   const ts = join(repo, FOLDER);
   const settings = loadSettings(repo);
-  const { baseUrl, standard, browser } = settings;
+  const { baseUrl, standard } = settings;
   const depth = ['quick', 'standard', 'deep'].includes(arg('depth')) ? arg('depth') : 'standard';
   // Locked first: the progress log is one per repo, and a running job's must not be replaced.
   lockRepo(repo);
   const what = arg('page') ? '/' + arg('page').replace(/^\//, '') : 'the discovered pages';
-  const progress = startProgress(repo, `accessibility scan of ${what} at ${baseUrl} (${depth} depth)`);
+  const progress = startProgress(repo, `accessibility scan of ${what} at ${baseUrl} (${depth} depth${arg('device') ? `, ${arg('device')}` : ''})`);
 
   ensurePackages();
+  // A device profile decides the browser engine: WebKit for iPhones and iPads.
+  const device = arg('device') ? deviceProfile(arg('device'), settings.browser) : null;
+  const browser = device?.browser ?? settings.browser;
   checkRepo(repo);
   // The session: TS_SESSION_FILE, else the one the ts-auth skill saved. None: signed out.
   const found = resolveSession(repo, baseUrl);
@@ -51,6 +57,8 @@ await run(async () => {
   const pages = await pagesToCheck({ repo, settings, session: found, progress, page: arg('page') });
 
   if (!chromium) process.stderr.write(`In ${browser} the scan skips the keyboard checks and the accessibility tree: they need Chrome, Edge or Chromium.\n`);
+  // The UI check zooms and narrows a desktop window; a phone or tablet screen is already small.
+  if (device) process.stderr.write(`Emulating ${device.name} in ${browser}, without the UI check (zoom, reflow, text spacing).\n`);
   progress.note(`checking ${pages.length} ${pages.length === 1 ? 'page or view' : 'pages and views'}, ${session ? 'signed in' : 'signed out'}`);
 
   // The scan's folder, named for when it started.
@@ -70,8 +78,8 @@ await run(async () => {
     storageState: session, loginPath: null, signedIn: !!session,
     allowDataChanges, keepDestructiveGuard: true,
     exclude: settings.excludeRoutes,
-    checks: { crawl: checks.crawl !== false, keyboard: chromium && checks.keyboard !== false, uiCheck: depth !== 'quick' && checks.uiCheck !== false, tree: chromium && checks.tree !== false },
-    depth, outDir, headless: true,
+    checks: { crawl: checks.crawl !== false, keyboard: chromium && checks.keyboard !== false, uiCheck: depth !== 'quick' && !device && checks.uiCheck !== false, tree: chromium && checks.tree !== false },
+    depth, outDir, headless: true, device: device?.name ?? null,
   };
   const inputFile = join(outDir, 'input.json');
   writeFileSync(inputFile, JSON.stringify(input));
@@ -91,7 +99,7 @@ await run(async () => {
   if (!existsSync(rawFile)) { rmSync(outDir, { recursive: true, force: true }); fail(code === 0 ? 1 : 5, `The scan failed (exit code ${code}) and saved nothing. ${errors.join('\n')}`.trim()); }
 
   const scan = build(readJson(rawFile), {
-    appName: new URL(baseUrl).host, baseUrl, standard, browser, depth,
+    appName: new URL(baseUrl).host, baseUrl, standard, browser, device: device?.name ?? null, depth,
     mode: allowDataChanges ? 'Data changes allowed' : 'Read-only',
     startedUtc: started.toISOString(), durationMs: Date.now() - started.getTime(),
   });
@@ -111,13 +119,13 @@ await run(async () => {
   const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => readJson(join(marksDir, f))) : [];
   const engine = b => (['firefox', 'webkit'].includes(b) ? b : 'chromium');
   const previousId = readdirSync(scansDir).filter(d => d < id && existsSync(join(scansDir, d, 'scan.json'))).sort().reverse()
-    .find(d => { const s = readJson(join(scansDir, d, 'scan.json')); return s.standard === standard && s.baseUrl.replace(/\/$/, '').toLowerCase() === baseUrl.replace(/\/$/, '').toLowerCase() && engine(s.browser) === engine(browser) && (s.depth === 'quick') === (depth === 'quick'); });
+    .find(d => { const s = readJson(join(scansDir, d, 'scan.json')); return s.standard === standard && s.baseUrl.replace(/\/$/, '').toLowerCase() === baseUrl.replace(/\/$/, '').toLowerCase() && engine(s.browser) === engine(browser) && (s.device ?? null) === (device?.name ?? null) && (s.depth === 'quick') === (depth === 'quick'); });
   const change = previousId ? compare(readJson(join(scansDir, previousId, 'scan.json')), scan, marks) : null;
 
   const { baseline, advisory, review, marked } = classify(scan, marks);
   const rule = new Map(scan.rules.map(r => [r.id, r]));
   const summary = {
-    scan: id, folder: relative(repo, outDir), report: join(outDir, 'report.html'), baseUrl, standard, browser, depth, mode: scan.mode, signedIn: !!session, stopped: scan.stopped,
+    scan: id, folder: relative(repo, outDir), report: join(outDir, 'report.html'), baseUrl, standard, browser, device: device?.name ?? null, depth, mode: scan.mode, signedIn: !!session, stopped: scan.stopped,
     pages: scan.pages, views: scan.views, uiStates: scan.states.length, interactions: scan.interactions,
     counts: { failing: baseline.length, ...Object.fromEntries(['critical', 'serious', 'moderate', 'minor'].map(i => [i, baseline.filter(x => x.impact === i).length])), advisory: advisory.length, review: review.length, marked },
     comparedWith: previousId ?? null,

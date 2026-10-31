@@ -6,6 +6,7 @@ const scanScripts = new URL('../../ts-scan/scripts/', import.meta.url);
 const { classify, criteriaFromTags, markKey } = await import(new URL('assemble.mjs', scanScripts));
 const wcag = JSON.parse(readFileSync(new URL('../../ts-scan/report/wcag-criteria.json', import.meta.url), 'utf8')).criteria;
 const coverage = JSON.parse(readFileSync(new URL('../coverage.json', import.meta.url), 'utf8')).criteria;
+const { uiCheckCriteria } = JSON.parse(readFileSync(new URL('../../ts-scan/custom-rules.json', import.meta.url), 'utf8'));
 
 export const STATUS = {
   fail: 'Failures found',
@@ -44,6 +45,7 @@ export function combine({ header, runs, skipped, marks, nvda, allowDataChanges }
   const ran = new Set(runs.map(r => r.setup.id));
   const deviceRan = runs.some(r => r.setup.device);
   const keyboardRan = runs.some(r => r.setup.keyboard);
+  const desktopRan = runs.some(r => !r.setup.device), uiCheckRan = runs.some(r => r.setup.full && !r.setup.device);
 
   const criteria = wcag.filter(c => standard === 'Wcag22AA' || c.version !== '2.2').map(c => {
     const cov = coverage[c.id] ?? { auto: 'none' };
@@ -58,6 +60,8 @@ export function combine({ header, runs, skipped, marks, nvda, allowDataChanges }
       status = 'untested';
       why = cov.needsDataChanges && !allowDataChanges ? 'Choosing options may save data, and data changes aren\'t allowed for this app (allowDataChanges in teststudio.json).'
         : c.id === '1.3.4' && !deviceRan ? 'No device setup ran.'
+        : c.id === '1.4.13' && !desktopRan ? 'Content on hover is checked with a mouse, in a desktop setup, and none ran.'
+        : uiCheckCriteria.includes(c.id) && !uiCheckRan ? 'The zoom, reflow and text-spacing check runs only in the desktop setup, and it didn\'t run.'
         : !keyboardRan ? 'The keyboard checks need Chrome, Edge or Chromium, and none ran.'
         : 'The checks for it didn\'t complete on any page (see the setups\' reports).';
     } else status = 'person';
@@ -166,7 +170,7 @@ export function renderAudit(audit) {
 <body>
 <main>
   <h1>Accessibility audit: ${esc(audit.appName)}</h1>
-  <p class="muted">${esc(audit.standard === 'Wcag22AA' ? 'WCAG 2.2 Level AA' : 'WCAG 2.1 Level AA')} · ${esc(new Date(audit.startedUtc).toLocaleString())} · ${audit.pages.length} page${audit.pages.length === 1 ? '' : 's'} · ${audit.signedIn ? 'signed in' : 'signed out'} · ${esc(audit.mode)}</p>
+  <p class="muted">${esc(audit.standard === 'Wcag22AA' ? 'WCAG 2.2 Level AA' : 'WCAG 2.1 Level AA')} · ${esc(new Date(audit.startedUtc).toLocaleString())} · ${audit.pages.length} page${audit.pages.length === 1 ? '' : 's'} · ${audit.signedIn ? 'signed in' : 'signed out'} · ${esc(audit.mode)}${audit.device ? ` · ${esc(audit.device)} only` : ''}</p>
   <p class="note">An unreviewed, automated audit by Test Studio's ts-audit skill: what this machine could test, and what a person still has to. “No automated failures” isn't a pass, and nothing here is a conformance claim.</p>
 
   <ul class="counts" aria-label="Criteria by status">

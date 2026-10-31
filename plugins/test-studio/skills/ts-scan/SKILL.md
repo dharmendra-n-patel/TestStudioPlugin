@@ -34,11 +34,18 @@ it and help fix it.
 2. **Run the scan** in the background; it takes minutes, not seconds:
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/run-scan.mjs" --repo=<repo root> [--page=path] [--depth=quick|standard|deep]
+   node "${CLAUDE_SKILL_DIR}/scripts/run-scan.mjs" --repo=<repo root> [--page=path] [--depth=quick|standard|deep] [--device="iPhone 15"]
    ```
 
    - With no `--page`, it scans every page. Use `--page` when the user names one, and `--depth=quick` when they want
      a fast check (that skips what controls open and the UI check).
+   - `--device` when the user names a phone or tablet: one of Playwright's device profiles, in any case. The script
+     says which names are close when there's no such profile; pick one with the user, don't guess. The profile sets
+     the screen, touch and user agent, and the engine: iPhones and iPads run in WebKit (no keyboard checks or
+     accessibility tree), Android devices in Chrome or Edge. A device scan skips the UI check, and is compared only
+     with scans of the same device. Call it emulation ("iPhone 15, WebKit emulation"), never Safari on a real iPhone.
+     WebKit is Playwright's own build: if it isn't installed, the scan fails saying so; ask before installing it (see
+     the ts-audit skill).
    - `--page` doesn't need discovery first: the script discovers that page and its views itself (in Chrome or Edge),
      updating them in `pages.json` without crawling the rest of the app, then scans them. If the page doesn't open by
      its URL (some apps only open it by clicking from another page), it scans what `pages.json` already has for it,
@@ -66,7 +73,7 @@ it and help fix it.
    - `counts.failing` are the issues that fail the standard, by impact. `advisory` (best practices) and `review`
      (needs a person to judge) are separate: don't add them to the failures.
    - `change` and each issue's `new` exist only when an earlier comparable scan exists. Same app, standard, browser
-     engine and quick-or-not.
+     engine, device (or none) and quick-or-not.
    - `skipped` lists pages or clicks the scan couldn't open. Mention them, because a skipped page wasn't checked.
    - `signedIn: false` means the scan ran signed out. If any page in `skipped` says "redirected to sign-in", or the
      app obviously needs sign-in, say the result covers only the public pages. Offer to sign in (the ts-auth skill),
