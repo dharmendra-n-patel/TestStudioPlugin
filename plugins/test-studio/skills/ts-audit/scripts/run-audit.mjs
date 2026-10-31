@@ -6,7 +6,8 @@
 // each setup it can run (desktop, and phone and tablet emulation), with the audit's extra checks, and writes
 // .teststudio/audits/<id>/ {audit.json, audit.html, and each setup's scan.json and report.html}. With --nvda (Windows,
 // NVDA installed) NVDA listens while the desktop setup runs in a visible window. Progress goes to stderr; stdout gets
-// the summary. Exit codes as run-scan.mjs: 0 done, 2 usage, 3 unreachable or nothing checked, 4 another job is running.
+// the summary. Exit codes as run-scan.mjs: 0 done, 2 usage, 3 unreachable or nothing checked, 4 another job is running,
+// 5 stopped (what was found so far is kept).
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { combine, renderAudit } from './audit-report.mjs';

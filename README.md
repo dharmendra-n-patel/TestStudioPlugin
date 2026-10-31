@@ -14,7 +14,7 @@ Ask in plain words, such as "discover the app at http://localhost:5000", "sign i
 /projects/5", or call a skill by name. Scans are read-only: no forms are submitted, and nothing that looks
 destructive is clicked. The first run installs Playwright and axe-core into the plugin, once.
 
-Discovery and scans run in the background. Claude follows them with Claude Code's Monitor tool, so the session shows
+Discovery, scans and audits run in the background. Claude follows them with Claude Code's Monitor tool, so the session shows
 where they are as they go: when they start, about every 30 seconds, and how they end. A job that crashes is reported
 as failed, not left looking busy. The progress log is `runtime/lib/progress.mjs`, and the follower is
 `runtime/lib/watch.mjs`.

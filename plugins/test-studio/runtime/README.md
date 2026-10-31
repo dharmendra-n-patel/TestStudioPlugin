@@ -1,17 +1,20 @@
 # runtime
 
-Shared by the plugin's `ts-auth`, `ts-discover` and `ts-scan` skills. Their scripts find it at `../../../runtime`,
-which is the plugin root's `runtime/`. It isn't a skill.
+Shared by the plugin's `ts-auth`, `ts-discover`, `ts-scan` and `ts-audit` skills. Their scripts find it at
+`../../../runtime`, which is the plugin root's `runtime/`. It isn't a skill.
 
 - `scripts/`: the browser scripts, run as their own Node processes. `playwright-discover.mjs` crawls,
-  `a11y-scan.mjs` scans (with `a11y-checks.mjs`), `click-steps.mjs` and `settle.mjs` serve both, and `ts-auth.mjs` is
-  the sign-in window.
+  `a11y-scan.mjs` scans (with `a11y-checks.mjs`, and `audit-checks.mjs` for an audit), `click-steps.mjs` and
+  `settle.mjs` serve both, and `ts-auth.mjs` is the sign-in window. For the ts-audit skill, `engines.mjs` checks which
+  browsers Playwright can start, and `windows.mjs` keeps a visible browser window in front for NVDA (Windows only).
 - `lib/`: what the skills share.
   - `repo.mjs`: finding the repo, settings, setting up `.teststudio/`, route rules and the lock.
   - `session.mjs`: finding the saved sign-in.
   - `discovery.mjs`: running discovery and merging it into `pages.json`, for the whole app or one page.
+  - `pages.mjs`: which pages a scan or an audit checks.
   - `progress.mjs` and `watch.mjs`: a job's progress log, and the follower Claude Code's Monitor tool runs.
   - `runtime.mjs`: installing the packages and running the scripts.
 - `package.json`: `@playwright/test` and `axe-core`, at pinned versions. On first use,
   `lib/runtime.mjs` runs `npm install` here, into the installed copy of the plugin. `node_modules/` isn't committed.
-  Playwright drives the installed Chrome or Edge, so no browser is downloaded.
+  Playwright drives the installed Chrome or Edge, so no browser is downloaded. Only an audit's Firefox and WebKit
+  setups need Playwright's own builds, installed separately and only when the user agrees.

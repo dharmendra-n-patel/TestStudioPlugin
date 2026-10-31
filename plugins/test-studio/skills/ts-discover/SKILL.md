@@ -7,7 +7,7 @@ description: Find a web app's pages and views (what its links and controls open)
 
 Crawls the running app in a headless browser, the way Test Studio does: it follows links, opens views by clicking
 tabs, menus and similar controls, and records how to reach each one. The result goes to `.teststudio/pages.json`,
-which is local to each developer and never committed. The ts-scan skill reads it.
+which is local to each developer and never committed. The ts-scan and ts-audit skills read it.
 
 ## Rules
 

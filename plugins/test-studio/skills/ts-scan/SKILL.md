@@ -1,6 +1,6 @@
 ---
 name: ts-scan
-description: Scan a web app's discovered pages for accessibility issues (WCAG 2.1/2.2 AA) with Test Studio's checks, compare with the last scan, and explain or fix what it finds in the source. Use when the user asks to scan, check accessibility, run an a11y scan, or asks what's new or no longer found since the last scan, in a repo with a .teststudio/ folder. Not for writing tests or flows.
+description: Scan a web app's discovered pages for accessibility issues (WCAG 2.1/2.2 AA) with Test Studio's checks, compare with the last scan, and explain or fix what it finds in the source. Use when the user asks to scan, check accessibility, run an a11y scan, or asks what's new or no longer found since the last scan, in a repo with a .teststudio/ folder. Not for writing tests or flows; for a full audit or a criterion-by-criterion result, use the ts-audit skill.
 ---
 
 # ts-scan
@@ -152,8 +152,9 @@ it and help fix it.
 
 ## Files
 
-- `scripts/run-scan.mjs`: the entry point. It locks the repo, checks the app answers, with `--page` discovers that
-  page (`runtime/lib/discovery.mjs`, shared with ts-discover), builds the scan input, runs
+- `scripts/run-scan.mjs`: the entry point. It locks the repo, checks the app answers, picks the pages
+  (`runtime/lib/pages.mjs`, shared with ts-audit; with `--page` it discovers that page through
+  `runtime/lib/discovery.mjs`, shared with ts-discover), builds the scan input, runs
   `a11y-scan.mjs`, assembles, compares and writes `summary.json` and `report.html`.
 - `${CLAUDE_PLUGIN_ROOT}/runtime/`: shared by the plugin's skills. It holds the browser scripts and the shared code
   (repo, settings, lock, sign-in). The first run installs Playwright and axe-core there, once, which needs the npm
@@ -167,8 +168,8 @@ it and help fix it.
 - `scripts/mark.mjs`: marks an issue as a false positive or by design, in `.teststudio/marks/`.
 - `scripts/screen-reader.mjs`: turns a UI state's accessibility tree and Tab order into what a screen reader would
   say, with the problems marked. The report's Screen reader section and `scripts/readout.mjs` use it.
-- `custom-rules.json` and `report/wcag-criteria.json`: Test Studio's own rules (their text and WCAG tags) and the
-  WCAG criteria.
+- `custom-rules.json` and `report/wcag-criteria.json`: Test Studio's own rules (their text and WCAG tags,
+  including the ts-audit skill's, `source: "audit"`) and the WCAG criteria.
 - Scan output: `.teststudio/skill-scans/<id>/`, which holds `scan.json`, `summary.json`, `report.html`, `review.json`
   (once you've recorded a likely false positive), screenshots
   (`issue-*.jpg`), accessibility trees and Tab orders. Open a screenshot when it helps to show the user an issue.
