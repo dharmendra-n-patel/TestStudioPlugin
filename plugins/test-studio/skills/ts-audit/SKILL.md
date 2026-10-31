@@ -31,7 +31,7 @@ explain it and help fix it.
   desktop setup is done (a few minutes a page). The screen must stay unlocked: when it's locked no window can be in
   front, and the audit runs without NVDA and says so. NVDA's speech log also records what's typed while it runs; the script
   puts NVDA back as it was afterwards (restarted with its own settings, or quit if it wasn't running). Before NVDA
-  starts, the script minimizes the Windows Settings window (Windows won't hand the foreground from it to the browser)
+  starts, the script closes Windows Settings (Windows won't hand the foreground from it to the browser)
   and turns on Do Not Disturb (a notification takes the foreground too), and turns it off again afterwards if it was
   off: tell the user that too.
 - **No notifications while NVDA listens.** Until the audit with `--nvda` has finished, send nothing that pops up on
