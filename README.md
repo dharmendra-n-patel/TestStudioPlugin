@@ -1,7 +1,7 @@
 # Test Studio plugin for Claude Code
 
-Test Studio's page discovery and accessibility scans, as Claude Code skills. The plugin stands alone: it works in any
-repo and needs only Node.js 20 or later and Chrome or Edge.
+Test Studio's page discovery, accessibility scans and WCAG audits, as Claude Code skills. The plugin stands alone: it
+works in any repo and needs only Node.js 20 or later and Chrome or Edge.
 
 | Skill | What it does |
 |---|---|
