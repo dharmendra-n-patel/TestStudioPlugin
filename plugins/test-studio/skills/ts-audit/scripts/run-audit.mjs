@@ -1,9 +1,10 @@
 // The ts-audit skill's one entry point. Claude runs it and reads the summary; it never drives the browser itself.
 //
-//   node run-audit.mjs [--repo=<dir>] [--page=path] [--nvda] [--device="iPhone 15"]
+//   node run-audit.mjs [--repo=<dir>] [--page=path | --pending] [--nvda] [--device="iPhone 15"]
 //
 // --device audits in that one Playwright device profile only, with every check a device setup can run, instead of
-// the seven setups.
+// the seven setups. --pending checks, in each setup, only the pages the master list (ts-scan's issues.mjs) has open
+// issues on in that setup, and leaves out setups with none. Every audit updates the master list.
 //
 // Finds what this machine can test with (Chrome, Edge, Playwright's Firefox and WebKit, NVDA), scans the pages in
 // each setup it can run (desktop, and phone and tablet emulation), with the audit's extra checks, and writes
@@ -22,9 +23,10 @@ const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback,
 const { ensurePackages, runScript, deviceProfile } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
-const { pagesToCheck, scanTargets } = await import(new URL('pages.mjs', runtime));
+const { pagesToCheck, pagesNamed, scanTargets } = await import(new URL('pages.mjs', runtime));
 const { build } = await import(new URL('assemble.mjs', scanScripts));
 const { writeReport } = await import(new URL('report.mjs', scanScripts));
+const master = await import(new URL('issues.mjs', scanScripts));
 
 const KEEP = 3;
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -59,13 +61,15 @@ await run(async () => {
   const ts = join(repo, FOLDER);
   const settings = loadSettings(repo);
   const { baseUrl, standard, browser } = settings;
+  const pending = flag('pending');
+  if (pending && arg('page')) fail(2, 'Give --page or --pending, not both.');
   lockRepo(repo);
-  const what = arg('page') ? '/' + arg('page').replace(/^\//, '') : 'the discovered pages';
+  const what = arg('page') ? '/' + arg('page').replace(/^\//, '') : pending ? 'the pages with open issues' : 'the discovered pages';
   const progress = startProgress(repo, `accessibility audit of ${what} at ${baseUrl}${arg('device') ? ` on ${arg('device')}` : ''}`);
 
   ensurePackages();
   const device = arg('device') ? deviceProfile(arg('device'), browser) : null;
-  initRepo(repo); // adds audits/ to .teststudio/.gitignore in a repo set up before audits existed
+  initRepo(repo); // adds audits/ and issues/ to .teststudio/.gitignore in a repo set up before they existed
   checkRepo(repo);
   const found = resolveSession(repo, baseUrl);
   const session = found?.file ?? null;
@@ -83,8 +87,29 @@ await run(async () => {
   let nvdaReason = !listen ? 'NVDA wasn\'t asked to listen (run the audit with --nvda).'
     : !nvda ? (process.platform === 'win32' ? 'NVDA isn\'t installed.' : 'NVDA runs only on Windows.') : null;
 
-  const pages = await pagesToCheck({ repo, settings, session: found, progress, page: arg('page') });
-  progress.note(`auditing ${pages.length} ${pages.length === 1 ? 'page or view' : 'pages and views'}, ${session ? 'signed in' : 'signed out'}`);
+  // The pages each setup checks: the same for every setup, or with --pending, those with open issues in that setup.
+  const list = master.load(repo);
+  const plan = setups(browser, device);
+  const keyOf = setup => master.setupKey(setup.browser, setup.device);
+  const pagesOf = new Map();
+  if (pending) {
+    for (const setup of plan) {
+      const names = master.pendingPages(list, keyOf(setup));
+      if (!names.length) continue;
+      const named = pagesNamed({ repo, settings, names });
+      if (named.missing.length) process.stderr.write(`${setup.label}: not in pages.json, so not rechecked: ${named.missing.join(', ')}.\n`);
+      if (named.pages.length) pagesOf.set(setup.id, named.pages);
+    }
+    if (!pagesOf.size) {
+      const elsewhere = master.pendingSetups(list);
+      fail(2, elsewhere.length ? `None of this audit's setups has open issues on a page it can open. Open issues are in: ${elsewhere.map(s => `${s.label} (${s.count})`).join(', ')}.` : 'The master list has no open issues.');
+    }
+  } else {
+    const pages = await pagesToCheck({ repo, settings, session: found, progress, page: arg('page') });
+    for (const setup of plan) pagesOf.set(setup.id, pages);
+  }
+  const allPages = [...new Map([...pagesOf.values()].flat().map(p => [`${p.url}|${p.view ?? ''}`, p])).values()];
+  progress.note(`auditing ${allPages.length} ${allPages.length === 1 ? 'page or view' : 'pages and views'}, ${session ? 'signed in' : 'signed out'}`);
 
   const started = new Date();
   const pad = n => String(n).padStart(2, '0');
@@ -97,8 +122,9 @@ await run(async () => {
 
   const runs = [], skipped = [], events = [];
   let speech = [], stopped = false;
-  const plan = setups(browser, device);
   for (const [n, setup] of plan.entries()) {
+    const pages = pagesOf.get(setup.id);
+    if (!pages) { skipped.push({ setup, reason: 'The master list has no open issues on its pages in this setup.' }); continue; }
     const available = engines[setup.browser];
     if (available !== true) { skipped.push({ setup, reason: `${setup.browser} can't be started here (${available ?? 'unknown'}).` }); continue; }
     if (stopped) { skipped.push({ setup, reason: 'The audit was stopped.' }); continue; }
@@ -145,7 +171,7 @@ await run(async () => {
     if (!scan.states.length) { skipped.push({ setup, reason: `No page could be opened.${scan.skipped[0] ? ' The first: ' + scan.skipped[0] : ''}` }); continue; }
     writeJson(join(outDir, 'scan.json'), scan);
     writeReport(repo, outDir);
-    runs.push({ setup, scan, media: raw.media === true });
+    runs.push({ setup, scan, media: raw.media === true, ran: ['audit', ...Object.entries({ crawl: input.checks.crawl, keyboard: input.checks.keyboard, 'ui-check': input.checks.uiCheck }).filter(([, on]) => on).map(([c]) => c)] });
     if (raw.stopped) stopped = true;
   }
   if (!runs.length) { rmSync(auditDir, { recursive: true, force: true }); fail(3, `No setup could check a page. ${skipped.map(s => `${s.setup.label}: ${s.reason}`).join(' ')}`); }
@@ -156,10 +182,19 @@ await run(async () => {
   const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => readJson(join(marksDir, f))) : [];
   const audit = combine({
     header: { audit: id, appName: new URL(baseUrl).host, baseUrl, standard, device: device?.name ?? null, startedUtc: started.toISOString(), durationMs: Date.now() - started.getTime(),
-      signedIn: !!session, mode: allowDataChanges ? 'Data changes allowed' : 'Read-only', pages: scanTargets(pages).map(p => p.view ? `${p.path} › ${p.view}` : p.path), stopped },
+      signedIn: !!session, mode: allowDataChanges ? 'Data changes allowed' : 'Read-only', pages: scanTargets(allPages).map(p => p.view ? `${p.path} › ${p.view}` : p.path), pending, stopped },
     runs, skipped, marks, allowDataChanges,
     nvda: { listened: !nvdaReason, reason: nvdaReason, transcript: said },
   });
+
+  // The master list, setup by setup: each one's issues added, found again or no longer found on the pages it checked.
+  const listed = { added: [], reopened: [], noLongerFound: [] };
+  for (const r of runs) {
+    const c = master.record(list, { scan: r.scan, run: `audit ${id}`, at: r.scan.startedUtc, browser: r.setup.browser, device: r.setup.device, ran: r.ran, marks, repo, dir: join(auditDir, r.setup.id) });
+    for (const k of Object.keys(listed)) listed[k].push(...c[k]);
+  }
+  const listReport = master.save(repo, list);
+  const where = e => ({ rule: e.rule, target: e.target, page: e.page, setup: master.setupLabel(e.setup) });
   writeJson(join(auditDir, 'audit.json'), audit);
   writeFileSync(join(auditDir, 'audit.html'), renderAudit(audit));
   for (const d of readdirSync(auditsDir).sort().reverse().slice(KEEP)) rmSync(join(auditsDir, d), { recursive: true, force: true });
@@ -171,12 +206,17 @@ await run(async () => {
     setups: audit.setups.map(s => s.ran ? { setup: s.label, ran: true, states: s.states, failing: s.failing, toReview: s.toReview, report: join(auditDir, s.report) } : { setup: s.label, ran: false, reason: s.reason }),
     counts: audit.counts,
     criteria: audit.criteria.map(c => ({ id: c.id, name: c.name, status: c.label, ...(c.why ? { why: c.why } : {}), ...(c.failures ? { failures: c.failures } : {}), ...(c.toReview ? { toReview: c.toReview } : {}) })),
-    issues: audit.issues.map(i => ({ rule: i.rule, help: i.help, impact: i.impact, criteria: i.criteria, target: i.target, html: i.html, why: i.why, pages: i.pages, setups: i.setups })),
-    review: audit.review.map(i => ({ rule: i.rule, help: i.help, criteria: i.criteria, target: i.target, why: i.why, pages: i.pages, setups: i.setups })),
+    issues: audit.issues.map(i => ({ rule: i.rule, help: i.help, impact: i.impact, criteria: i.criteria, target: i.target, html: i.html, why: i.why, pages: i.pages, setups: i.setups, screenshot: i.shot ? join(auditDir, i.shot) : null })),
+    review: audit.review.map(i => ({ rule: i.rule, help: i.help, criteria: i.criteria, target: i.target, why: i.why, pages: i.pages, setups: i.setups, screenshot: i.shot ? join(auditDir, i.shot) : null })),
     nvda: audit.nvda.listened ? { listened: true, steps: said.length, flagged: said.filter(g => g.flags.length).map(g => `${g.page} · ${g.step}: ${g.flags.join(', ')}`) } : { listened: false, reason: nvdaReason },
+    masterList: {
+      report: listReport, counts: master.counts(list), pendingSetups: master.pendingSetups(list),
+      added: listed.added.length, foundAgain: listed.reopened.map(where), noLongerFound: listed.noLongerFound.map(where),
+    },
   };
   const c = audit.counts;
-  const result = `${c.fail} criteria with failures, ${c.review} to review, ${c.auto + c.partial} with no automated failures, ${c.person} need a person, ${c.untested} not tested here, ${c.na} not applicable. Report: ${summary.report}`;
+  const result = `${c.fail} criteria with failures, ${c.review} to review, ${c.auto + c.partial} with no automated failures, ${c.person} need a person, ${c.untested} not tested here, ${c.na} not applicable`
+    + `; master list ${master.counts(list).open + master.counts(list).reopened} open, ${listed.noLongerFound.length} no longer found. Report: ${summary.report}`;
   if (stopped) progress.stopped(`partial result, ${result}`); else progress.done(result);
   process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   process.exit(stopped ? 5 : 0);

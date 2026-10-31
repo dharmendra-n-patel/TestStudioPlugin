@@ -1,6 +1,6 @@
 ---
 name: ts-scan
-description: Scan a web app's discovered pages for accessibility issues (WCAG 2.1/2.2 AA) with Test Studio's checks, compare with the last scan, and explain or fix what it finds in the source. Use when the user asks to scan, check accessibility, run an a11y scan, or asks what's new or no longer found since the last scan, in a repo with a .teststudio/ folder. Not for writing tests or flows; for a full audit or a criterion-by-criterion result, use the ts-audit skill.
+description: Scan a web app's discovered pages for accessibility issues (WCAG 2.1/2.2 AA) with Test Studio's checks, compare with the last scan, keep the master list of issues across scans, and explain or fix what it finds in the source. Use when the user asks to scan, check accessibility, run an a11y scan, rescan open issues, or asks what's new, still open or no longer found, in a repo with a .teststudio/ folder. Not for writing tests or flows; for a full audit or a criterion-by-criterion result, use the ts-audit skill.
 ---
 
 # ts-scan
@@ -34,8 +34,12 @@ it and help fix it.
 2. **Run the scan** in the background; it takes minutes, not seconds:
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/run-scan.mjs" --repo=<repo root> [--page=path] [--depth=quick|standard|deep] [--device="iPhone 15"]
+   node "${CLAUDE_SKILL_DIR}/scripts/run-scan.mjs" --repo=<repo root> [--page=path | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"]
    ```
+
+   - `--pending` when the user wants the open issues rechecked: it scans only the pages the master list (step 9) has
+     open issues on in this setup (the app's browser, or `--device`). With no open issues there, it stops with exit
+     2 and names the setups that have some.
 
    - With no `--page`, it scans every page. Use `--page` when the user names one, and `--depth=quick` when they want
      a fast check (that skips what controls open and the UI check).
@@ -75,6 +79,8 @@ it and help fix it.
    - `change` and each issue's `new` exist only when an earlier comparable scan exists. Same app, standard, browser
      engine, device (or none) and quick-or-not.
    - `skipped` lists pages or clicks the scan couldn't open. Mention them, because a skipped page wasn't checked.
+   - `masterList`: what this scan changed in the master list (step 9): how many it added, which issues were found
+     again or are no longer found, and how many are open in this setup.
    - `signedIn: false` means the scan ran signed out. If any page in `skipped` says "redirected to sign-in", or the
      app obviously needs sign-in, say the result covers only the public pages. Offer to sign in (the ts-auth skill),
      then run discovery again and rescan.
@@ -113,7 +119,8 @@ it and help fix it.
      `.cshtml`, `.html` and component files for the distinctive attributes or text.
    - Fix it in the source. Follow the rule's `helpUrl`, and keep to the project's components and conventions.
    - Group fixes for one shared component.
-   - Afterwards, rescan only the pages involved (`--page`) and report what's no longer found. "No longer found" is
+   - Afterwards, rescan only the pages involved (`--page`, or `--pending` for every page with open issues) and
+     report what's no longer found. "No longer found" is
      not proof the fix is right: say what a person should still check.
 7. **When the user asks what a screen reader says** on a page, a view or a UI state, show it from the latest scan:
 
@@ -156,6 +163,26 @@ it and help fix it.
      found on one page doesn't need that page scanned again.
    - A likely false positive the user rejects: withdraw it with `review.mjs --withdraw`, so it counts again.
    - `--list` shows the marks, and `--remove` (with `--rule` and `--target`) takes one back.
+9. **The master list.** Every scan and audit adds to `.teststudio/issues/`, local to each developer: one entry per
+   rule, element, page and setup, with its status across runs. When the user asks what's still open, or about an
+   issue's history:
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/issues.mjs" --repo=<repo root> [--status=pending|open|reopened|no-longer-found|marked|all] [--page=<text>] [--setup=<text>]
+   ```
+
+   - Statuses: `open`, `reopened` ("found again" after it was no longer found), `no-longer-found`, and `marked`
+     (a mark covers it; removing the mark opens it again). `pending` (the default) is open and found again.
+   - An entry is no longer found only when a later run in the same setup checked its page, the UI state it was in and
+     the check that finds it. A run that didn't leaves it as it was: a quick scan doesn't close an issue found two
+     clicks deep, and a scan without the audit's checks doesn't close an audit issue. It's still not "fixed".
+   - `pendingSetups` says where open issues are, so you can offer `--pending` with the right `--device`, or an audit
+     with `--pending` (the ts-audit skill) to recheck every setup at once.
+   - `report` is `issues.html`: the whole list, filtered by status, setup and text in the page itself, with each open
+     entry's newest screenshot. An entry's `screenshot` is that image's path: open it when it helps to show the
+     user the element.
+   - An element's CSS path can change with the markup around it; the old entry then looks no longer found and a new one
+     appears. When one closes and a similar one opens on the same page, say they're probably the same issue.
 
 ## Files
 
@@ -173,6 +200,8 @@ it and help fix it.
 - `scripts/review.mjs`: records your likely false positives for a scan, in its `review.json`, and writes the report
   again.
 - `scripts/mark.mjs`: marks an issue as a false positive or by design, in `.teststudio/marks/`.
+- `scripts/issues.mjs`: the master list. Scans, audits and marks update it; run on its own, it lists entries.
+  Output: `.teststudio/issues/issues.json` and `issues.html`, local and never committed.
 - `scripts/screen-reader.mjs`: turns a UI state's accessibility tree and Tab order into what a screen reader would
   say, with the problems marked. The report's Screen reader section and `scripts/readout.mjs` use it.
 - `custom-rules.json` and `report/wcag-criteria.json`: Test Studio's own rules (their text and WCAG tags,

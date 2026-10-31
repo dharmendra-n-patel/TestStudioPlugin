@@ -1,9 +1,10 @@
 // The ts-scan skill's one entry point. Claude runs it and reads the summary; it never drives the browser itself.
 //
-//   node run-scan.mjs [--repo=<dir>] [--page=path] [--depth=quick|standard|deep] [--device="iPhone 15"]
+//   node run-scan.mjs [--repo=<dir>] [--page=path | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"]
 //
 // --device emulates one of Playwright's device profiles (screen, touch, user agent, and its browser engine) instead of
-// a 1280×800 desktop window.
+// a 1280×800 desktop window. --pending scans only the pages with open issues in the master list (issues.mjs) for this
+// setup. Every scan updates the master list.
 //
 // Reads .teststudio/teststudio.json and pages.json (with --page, discovering that page and its views into it first), runs a11y-scan.mjs from the skills' runtime
 // (destructive guard always on), assembles and compares the result, and writes .teststudio/skill-scans/<id>/
@@ -14,16 +15,18 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync }
 import { join, relative } from 'node:path';
 import { build, classify, compare } from './assemble.mjs';
 import { writeReport } from './report.mjs';
+import * as master from './issues.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering } = await import(new URL('repo.mjs', runtime));
+const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering, initRepo } = await import(new URL('repo.mjs', runtime));
 const { ensurePackages, runScript, deviceProfile } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
-const { pagesToCheck, scanTargets } = await import(new URL('pages.mjs', runtime));
+const { pagesToCheck, pagesNamed, scanTargets } = await import(new URL('pages.mjs', runtime));
 
 const KEEP = 5;
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const pending = process.argv.includes('--pending');
 const fail = (code, message) => { throw new UserError(code, message); };
 const writeJson = (file, value) => { writeFileSync(file + '.tmp', JSON.stringify(value, null, 2)); renameSync(file + '.tmp', file); };
 
@@ -33,15 +36,17 @@ await run(async () => {
   const settings = loadSettings(repo);
   const { baseUrl, standard } = settings;
   const depth = ['quick', 'standard', 'deep'].includes(arg('depth')) ? arg('depth') : 'standard';
+  if (pending && arg('page')) fail(2, 'Give --page or --pending, not both.');
   // Locked first: the progress log is one per repo, and a running job's must not be replaced.
   lockRepo(repo);
-  const what = arg('page') ? '/' + arg('page').replace(/^\//, '') : 'the discovered pages';
+  const what = arg('page') ? '/' + arg('page').replace(/^\//, '') : pending ? 'the pages with open issues' : 'the discovered pages';
   const progress = startProgress(repo, `accessibility scan of ${what} at ${baseUrl} (${depth} depth${arg('device') ? `, ${arg('device')}` : ''})`);
 
   ensurePackages();
   // A device profile decides the browser engine: WebKit for iPhones and iPads.
   const device = arg('device') ? deviceProfile(arg('device'), settings.browser) : null;
   const browser = device?.browser ?? settings.browser;
+  initRepo(repo); // adds issues/ to .teststudio/.gitignore in a repo set up before the master list existed
   checkRepo(repo);
   // The session: TS_SESSION_FILE, else the one the ts-auth skill saved. None: signed out.
   const found = resolveSession(repo, baseUrl);
@@ -53,8 +58,22 @@ await run(async () => {
   const allowDataChanges = settings.allowDataChanges === true && isLoopback(baseUrl);
 
   const chromium = isChromium(browser);
-  // With --page, that page and its views are discovered first, so the scan has its views as they are now.
-  const pages = await pagesToCheck({ repo, settings, session: found, progress, page: arg('page') });
+  // With --page, that page and its views are discovered first, so the scan has its views as they are now. With
+  // --pending, the pages the master list has open issues on in this setup.
+  const list = master.load(repo);
+  const setup = master.setupKey(browser, device?.name);
+  let pages;
+  if (pending) {
+    const names = master.pendingPages(list, setup);
+    if (!names.length) {
+      const elsewhere = master.pendingSetups(list);
+      fail(2, `The master list has no open issues in ${master.setupLabel(setup)}.${elsewhere.length ? ` It has some in: ${elsewhere.map(s => `${s.label} (${s.count})`).join(', ')}; scan those with --device, or audit with --pending.` : ''}`);
+    }
+    const named = pagesNamed({ repo, settings, names });
+    if (named.missing.length) process.stderr.write(`Not in pages.json, so not rescanned: ${named.missing.join(', ')}. Run discovery to find them again.\n`);
+    if (!named.pages.length) fail(2, 'None of the pages with open issues can be opened: run discovery again.');
+    pages = named.pages;
+  } else pages = await pagesToCheck({ repo, settings, session: found, progress, page: arg('page') });
 
   if (!chromium) process.stderr.write(`In ${browser} the scan skips the keyboard checks and the accessibility tree: they need Chrome, Edge or Chromium.\n`);
   // The UI check zooms and narrows a desktop window; a phone or tablet screen is already small.
@@ -124,6 +143,12 @@ await run(async () => {
 
   const { baseline, advisory, review, marked } = classify(scan, marks);
   const rule = new Map(scan.rules.map(r => [r.id, r]));
+
+  // The master list: this scan's issues added, found again or no longer found, for this setup and the pages it checked.
+  const ran = Object.entries({ crawl: input.checks.crawl, keyboard: input.checks.keyboard, 'ui-check': input.checks.uiCheck }).filter(([, on]) => on).map(([c]) => c);
+  const listed = master.record(list, { scan, run: id, at: started.toISOString(), browser, device: device?.name, ran, marks, repo, dir: outDir });
+  const listReport = master.save(repo, list);
+  const where = e => ({ rule: e.rule, target: e.target, page: e.page });
   const summary = {
     scan: id, folder: relative(repo, outDir), report: join(outDir, 'report.html'), baseUrl, standard, browser, device: device?.name ?? null, depth, mode: scan.mode, signedIn: !!session, stopped: scan.stopped,
     pages: scan.pages, views: scan.views, uiStates: scan.states.length, interactions: scan.interactions,
@@ -138,10 +163,15 @@ await run(async () => {
       new: change ? change.new.includes(i) : null,
     })),
     advisory: advisory.map(i => ({ rule: i.ruleId, help: rule.get(i.ruleId).help, impact: i.impact, target: i.target, pages: i.occurrences.map(o => o.pagePath) })),
-    review: review.map(i => ({ rule: i.ruleId, help: rule.get(i.ruleId).help, target: i.target, why: i.failureSummary, pages: i.occurrences.map(o => o.pagePath) })),
+    review: review.map(i => ({ rule: i.ruleId, help: rule.get(i.ruleId).help, target: i.target, why: i.failureSummary, pages: i.occurrences.map(o => o.pagePath), screenshot: i.screenshotFile })),
     // The LLM's likely false positives, from its check of the source (review.mjs). None yet.
     likelyFalsePositives: [],
     noLongerFound: (change?.noLongerFound ?? []).map(i => ({ rule: i.ruleId, target: i.target, pages: i.occurrences.map(o => o.pagePath) })),
+    masterList: {
+      report: listReport, setup: master.setupLabel(setup), counts: master.counts(list),
+      pendingHere: list.issues.filter(e => e.setup === setup && master.PENDING.includes(e.status)).length,
+      added: listed.added.length, foundAgain: listed.reopened.map(where), noLongerFound: listed.noLongerFound.map(where),
+    },
   };
   writeJson(join(outDir, 'summary.json'), summary);
   writeReport(repo, outDir);
@@ -153,6 +183,7 @@ await run(async () => {
   const byImpact = ['critical', 'serious', 'moderate', 'minor'].filter(i => c[i]).map(i => `${c[i]} ${i}`).join(', ');
   const result = `${c.failing} failures${byImpact ? ` (${byImpact})` : ''}, ${c.advisory} advisory, ${c.review} to review`
     + (change ? `; since the last scan ${change.new.length} new, ${change.noLongerFound.length} no longer found` : '')
+    + `; master list ${summary.masterList.pendingHere} open in this setup, ${listed.noLongerFound.length} no longer found`
     + `. Report: ${summary.report}`;
   if (scan.stopped) progress.stopped(`partial result, ${result}`); else progress.done(result);
 

@@ -7,7 +7,7 @@ import { failActive } from './progress.mjs';
 export const FOLDER = '.teststudio';
 export const FORMAT = 1;
 /** The local-only entries in .teststudio/.gitignore. */
-export const IGNORED = ['pages.json', 'skill-scans/', 'audits/', '.lock'];
+export const IGNORED = ['pages.json', 'skill-scans/', 'audits/', 'issues/', '.lock'];
 
 /** An error whose message is for the user, with its exit code: 2 usage, 3 unreachable, 4 locked. */
 export class UserError extends Error { constructor(code, message) { super(message); this.code = code; } }
@@ -63,7 +63,8 @@ export function initRepo(root, url) {
   const ignore = existsSync(ignoreFile) ? readFileSync(ignoreFile, 'utf8').split(/\r?\n/) : null;
   const missing = IGNORED.filter(e => !ignore?.some(l => l.trim() === e));
   if (missing.length) {
-    const lines = [...(ignore ?? ['# Local to each developer: written by the test-studio skills, never committed.']), ...missing].join('\n').trimEnd() + '\n';
+    // The file's trailing blank lines dropped first, so the new entries follow the last one.
+    const lines = [(ignore ?? ['# Local to each developer: written by the test-studio skills, never committed.']).join('\n').trimEnd(), ...missing].join('\n') + '\n';
     writeFileSync(ignoreFile, lines);
     done.push(ignore ? `Added ${missing.join(', ')} to ${rel(ignoreFile)}` : `Created ${rel(ignoreFile)}`);
   }

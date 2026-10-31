@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { markKey } from './assemble.mjs';
 import { writeReport } from './report.mjs';
+import * as master from './issues.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
 const { FOLDER, UserError, run, requireRepo, readJson, writeJson } = await import(new URL('repo.mjs', runtime));
@@ -26,6 +27,13 @@ const { FOLDER, UserError, run, requireRepo, readJson, writeJson } = await impor
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const has = name => process.argv.includes(`--${name}`);
 const KINDS = { 'false-positive': 'FalsePositive', 'by-design': 'ByDesign' };
+// The master list follows the marks: marked entries, and open again when their mark is removed.
+const updateList = (repo, dir) => {
+  const list = master.load(repo);
+  if (!list.issues.length) return;
+  master.applyMarks(list, existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => readJson(join(dir, f))) : []);
+  master.save(repo, list);
+};
 
 await run(async () => {
   const repo = requireRepo(arg('repo'));
@@ -49,6 +57,7 @@ await run(async () => {
     if (!same.length) throw new UserError(2, `No mark for ${rule} on ${target}.`);
     for (const { file } of same) rmSync(file);
     if (latest) writeReport(repo, join(scans, latest));
+    updateList(repo, dir);
     process.stdout.write(JSON.stringify({ removed: same.map(m => m.file) }) + '\n');
     return;
   }
@@ -85,5 +94,6 @@ await run(async () => {
   const file = join(dir, `${rule.replace(/[^\w-]/g, '_')}-${createHash('sha256').update(pages ? `${key}|${scope}` : key).digest('hex').slice(0, 8)}.json`);
   writeJson(file, { ruleId: rule, selector: target, ...(pages ? { pages } : {}), kind, note, markedAt: new Date().toISOString() });
   writeReport(repo, join(scans, latest));
+  updateList(repo, dir);
   process.stdout.write(JSON.stringify({ marked: file, rule, target, pages: pages ?? 'all', kind, note }) + '\n');
 });

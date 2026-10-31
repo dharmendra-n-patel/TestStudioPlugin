@@ -20,7 +20,22 @@ as failed, not left looking busy. The progress log is `runtime/lib/progress.mjs`
 `runtime/lib/watch.mjs`.
 
 In the repo, `.teststudio/teststudio.json` (settings) and `.teststudio/marks/` (issues marked as not real) are
-committed. `pages.json`, `skill-scans/` and `audits/` are local to each developer.
+committed. `pages.json`, `skill-scans/`, `audits/` and `issues/` (the master list) are local to each developer.
+
+### The master list
+
+Every scan and audit adds to `.teststudio/issues/`: one entry per rule, element, page and setup (the browser engine,
+and the device when there is one), with when it was first found, last found and last checked, and a status:
+
+- **Open**, or **Found again** after it was no longer found.
+- **No longer found**: a later run in the same setup checked that page, the UI state it was found in and the check
+  that finds it, and didn't find it. A run that didn't check all of that leaves the entry as it was. It isn't "fixed".
+- **Marked**: a mark covers it. Removing the mark opens it again.
+
+`issues.html` shows the whole list, filtered by status, setup and text, with each open entry's newest screenshot of
+its element (kept in `issues/shots/` while the entry is open, since scan folders are pruned). Ask "what's still open?" or "rescan the open
+issues": `--pending` rescans only the pages with open issues, in a scan's setup or, for an audit, in every setup. The
+element is a CSS path, so a change in the markup around it can close an entry and open a similar one.
 
 ## Install
 
@@ -66,7 +81,7 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 | "Scan the app" | Scans every discovered page and view. |
 | "Scan /projects/5" | Discovers that page and its views (without crawling the rest of the app), then scans them. |
 | "Quick scan of /projects/5" | The same with `quick` depth (see below): a fast check. |
-| "Deep scan of the app" | `deep` depth: a screenshot of every failing element. |
+| "Deep scan of the app" | `deep` depth: a screenshot of every failing element and every element to review. |
 | "Scan /projects/5 on an iPhone 15" | Emulates that device (one of Playwright's device profiles: screen, touch, user agent and browser engine) instead of a desktop window. iPhones and iPads run in WebKit, Android devices in Chrome or Edge. Compared only with scans of the same device. |
 | "What does a screen reader say on the Sources view?" | Shows the reading order (what the down arrow reads) or the Tab order of that page or UI state, from the latest scan, with problems marked. |
 | "Any screen reader problems on /projects/5?" | Lists each line with a problem once, with where it's heard. |
@@ -74,6 +89,9 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 | "Audit /projects/5", "full audit of the app" | Scans in every setup the machine supports (desktop Chrome or Edge, Firefox, WebKit, iPhone, iPad and Android emulation), with the audit's extra checks, and reports all 55 WCAG 2.2 A and AA criteria. Setups whose browser isn't installed are listed as not run. |
 | "Audit /projects/5 on a Pixel 7" | The audit in that one device only, instead of every setup. |
 | "Audit /projects/5 with NVDA" | The same, with NVDA listening to the desktop setup in a visible window (Windows, NVDA installed). Keep off the keyboard and mouse until it's done; the report has what NVDA said. |
+| "What's still open?", "what's open on the iPhone?" | Lists open issues from the master list, across every scan and audit. |
+| "Rescan the open issues" | Scans only the pages with open issues (`--pending`), in the app's browser or the device named. |
+| "Re-audit the open issues" | The same in every audit setup that has open issues. |
 | "Fix the top issues" | Finds each issue's source, fixes it, and rescans only the pages involved. |
 | "Yes, that's a false positive" | Confirms a likely false positive (see below): it becomes a mark. |
 | "No, that one's real" | Puts a likely false positive back among the failures. |
@@ -116,7 +134,7 @@ the pages with one.
 
 ### Scan depths
 
-| Depth | Clicks through controls | UI check (zoom, reflow, text spacing) | Screenshots |
+| Depth | Clicks through controls | UI check (zoom, reflow, text spacing) | Screenshots (failures first, then items to review) |
 |---|---|---|---|
 | `quick` | Only what's on the page as loaded, one click deep | Off | Up to 150 a scan, 10 a state |
 | `standard` (default) | Up to ten clicks deep | On | Up to 150 a scan, 10 a state |
@@ -154,7 +172,7 @@ node plugins/test-studio/skills/ts-auth/scripts/sign-in.mjs --repo=<repo> [--sta
 ```
 
 ```bash
-node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--page=projects/5] [--depth=quick|standard|deep] [--device="iPhone 15"]
+node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--page=projects/5 | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"]
 ```
 
 ```bash
@@ -162,7 +180,11 @@ node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<r
 ```
 
 ```bash
-node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--page=projects/5] [--nvda] [--device="Pixel 7"]
+node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--page=projects/5 | --pending] [--nvda] [--device="Pixel 7"]
+```
+
+```bash
+node plugins/test-studio/skills/ts-scan/scripts/issues.mjs --repo=<repo> [--status=pending|open|reopened|no-longer-found|marked|all] [--page=<text>] [--setup=<text>]
 ```
 
 - `--url` is needed only to set up a repo that has no `.teststudio/` yet.
@@ -184,7 +206,8 @@ node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--
 The scan writes `.teststudio/skill-scans/<id>/` with `summary.json` (also printed on stdout), `report.html` and
 screenshots, and keeps the newest five scans. The audit writes `.teststudio/audits/<id>/` with `audit.json` (its
 summary is printed on stdout), `audit.html` and a folder per setup with that setup's `scan.json` and `report.html`,
-and keeps the newest three audits. Its Firefox and WebKit setups, and any iPhone or iPad scan, need Playwright's own builds, a separate download:
+and keeps the newest three audits. Both update the master list, `.teststudio/issues/issues.json` and `issues.html`,
+which `issues.mjs` also prints (open and found-again entries by default) as JSON. Its Firefox and WebKit setups, and any iPhone or iPad scan, need Playwright's own builds, a separate download:
 `node node_modules/playwright-core/cli.js install firefox webkit` in `plugins/test-studio/runtime`.
 
 | Exit code | Meaning |

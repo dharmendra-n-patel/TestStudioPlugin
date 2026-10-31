@@ -31,6 +31,8 @@ export function combine({ header, runs, skipped, marks, nvda, allowDataChanges }
     let x = into.get(key);
     if (!x) into.set(key, x = { rule: i.ruleId, help: rule.help, helpUrl: rule.helpUrl, impact: i.impact, criteria: criteriaFromTags(rule.tags),
       target: i.target, html: i.html.slice(0, 400), why: i.failureSummary, pages: [], setups: [] });
+    // The first setup's screenshot of it, beside audit.html in that setup's folder.
+    if (i.screenshotFile && /^[\w.-]+\.jpg$/.test(i.screenshotFile)) x.shot ??= `${run.setup.id}/${i.screenshotFile}`;
     for (const o of i.occurrences) if (!x.pages.includes(o.pagePath)) x.pages.push(o.pagePath);
     if (!x.setups.includes(run.setup.id)) x.setups.push(run.setup.id);
   };
@@ -104,6 +106,7 @@ export function renderAudit(audit) {
           <dt>Found</dt><dd>${esc(i.why)}</dd>
           <dt>Pages</dt><dd>${i.pages.map(esc).join('<br>')}</dd>
           <dt>Setups</dt><dd>${i.setups.map(s => esc(setupLabel.get(s) ?? s)).join(', ')}</dd>
+          ${i.shot ? `<dt>Screenshot</dt><dd><a class="shot" href="${esc(i.shot)}"><img src="${esc(i.shot)}" alt="The element on ${esc(i.pages[0])} in ${esc(setupLabel.get(i.shot.split('/')[0]) ?? '')}, outlined (opens the full screenshot)" loading="lazy"></a></dd>` : ''}
           ${i.helpUrl ? `<dt>More</dt><dd><a href="${esc(i.helpUrl)}">${esc(i.helpUrl)}</a></dd>` : ''}
         </dl>
       </details>`).join('');
@@ -163,6 +166,7 @@ export function renderAudit(audit) {
   details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; background: var(--panel); }
   summary { cursor: pointer; } dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 0; } dd { margin: 0; }
   .impact { font-size: .8em; text-transform: uppercase; letter-spacing: .04em; color: var(--fail); } .impact.review, .impact.minor { color: var(--review); }
+  .shot { display: inline-block; } .shot img { display: block; max-width: 100%; max-height: 240px; object-fit: contain; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
   .said ol { margin: 8px 0 0; padding-left: 24px; } .said.flagged { border-color: var(--fail); }
   @media (max-width: 600px) { dl { grid-template-columns: 1fr; } }
 </style>
@@ -170,7 +174,7 @@ export function renderAudit(audit) {
 <body>
 <main>
   <h1>Accessibility audit: ${esc(audit.appName)}</h1>
-  <p class="muted">${esc(audit.standard === 'Wcag22AA' ? 'WCAG 2.2 Level AA' : 'WCAG 2.1 Level AA')} · ${esc(new Date(audit.startedUtc).toLocaleString())} · ${audit.pages.length} page${audit.pages.length === 1 ? '' : 's'} · ${audit.signedIn ? 'signed in' : 'signed out'} · ${esc(audit.mode)}${audit.device ? ` · ${esc(audit.device)} only` : ''}</p>
+  <p class="muted">${esc(audit.standard === 'Wcag22AA' ? 'WCAG 2.2 Level AA' : 'WCAG 2.1 Level AA')} · ${esc(new Date(audit.startedUtc).toLocaleString())} · ${audit.pages.length} page${audit.pages.length === 1 ? '' : 's'} · ${audit.signedIn ? 'signed in' : 'signed out'} · ${esc(audit.mode)}${audit.device ? ` · ${esc(audit.device)} only` : ''}${audit.pending ? ' · only pages with open issues' : ''}</p>
   <p class="note">An unreviewed, automated audit by Test Studio's ts-audit skill: what this machine could test, and what a person still has to. “No automated failures” isn't a pass, and nothing here is a conformance claim.</p>
 
   <ul class="counts" aria-label="Criteria by status">

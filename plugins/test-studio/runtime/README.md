@@ -11,7 +11,7 @@ Shared by the plugin's `ts-auth`, `ts-discover`, `ts-scan` and `ts-audit` skills
   - `repo.mjs`: finding the repo, settings, setting up `.teststudio/`, route rules and the lock.
   - `session.mjs`: finding the saved sign-in.
   - `discovery.mjs`: running discovery and merging it into `pages.json`, for the whole app or one page.
-  - `pages.mjs`: which pages a scan or an audit checks.
+  - `pages.mjs`: which pages a scan or an audit checks, including the pages with open issues for `--pending`.
   - `progress.mjs` and `watch.mjs`: a job's progress log, and the follower Claude Code's Monitor tool runs.
   - `runtime.mjs`: installing the packages, running the scripts, and finding a `--device` profile.
 - `package.json`: `@playwright/test` and `axe-core`, at pinned versions. On first use,

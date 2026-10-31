@@ -45,8 +45,12 @@ explain it and help fix it.
    scan:
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path] [--nvda] [--device="iPhone 15"]
+   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path | --pending] [--nvda] [--device="iPhone 15"]
    ```
+
+   - `--pending` when the user wants the open issues rechecked in every setup: each setup checks only the pages the
+     master list (the ts-scan skill's step 9) has open issues on in that setup, and setups with none are listed as
+     not run. Its criteria then cover only those pages: say so, and don't present it as a full audit.
 
    - `--page` as in the ts-scan skill (without its leading slash).
    - `--device` when the user wants the audit on one phone or tablet: that Playwright device profile alone, at
@@ -64,7 +68,10 @@ explain it and help fix it.
    - `counts`: criteria by status. `criteria`: each one's status, and `why` for "Not tested here" and "Not
      applicable".
    - `setups`: which ran and which didn't, with the reason. Mention every one that didn't.
-   - `issues` and `review`: merged across setups, each with `criteria`, `pages` and `setups`.
+   - `issues` and `review`: merged across setups, each with `criteria`, `pages`, `setups` and `screenshot` (the
+     first setup's, when one was taken; `audit.html` shows it too).
+   - `masterList`: what the audit changed in the master list (issues added, found again, no longer found, each with
+     its setup), and `pendingSetups`, where open issues remain.
    - `nvda`: whether it listened, and steps it flagged (NVDA saying "unavailable": focus on a control that was just
      disabled). The transcript is in the report.
 4. **Check the issues against the source** as the ts-scan skill does (its step 4), before reporting them.
@@ -86,4 +93,5 @@ explain it and help fix it.
 - `scripts/audit-report.mjs`: one status per criterion, the issues merged across setups, and `audit.html`.
 - `coverage.json`: for each criterion, what the checks cover and what a person checks.
 - `scripts/nvda.mjs`: starting NVDA with its speech log, reading it back, and grouping it by the scan's steps.
-- Output: `.teststudio/audits/<id>/`, local and never committed, the newest three kept.
+- Output: `.teststudio/audits/<id>/`, local and never committed, the newest three kept. Each setup's results also go
+  to the master list, `.teststudio/issues/` (the ts-scan skill's `issues.mjs`).

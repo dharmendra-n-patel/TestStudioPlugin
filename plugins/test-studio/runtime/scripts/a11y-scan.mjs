@@ -223,15 +223,18 @@ const tableRow = /\b(tr|[a-z][a-z0-9-]*\[role=(?:row|option)\]):nth-of-type\(\d+
 const issueKey = (id, n, at = n.key ?? n.target) => at.match(tableRow) ? id + '\n' + at.replace(tableRow, '$1')
   : id + '\n' + at + '\n' + n.html.replace(/\s+/g, ' ').trim().replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '');
 
-/** Highlights and photographs each failing element the first time it's seen, setting node.shot. */
+/**
+ * Highlights and photographs each failing element, and each element to review, the first time it's seen, setting
+ * node.shot. Failures first, so items to review never use up a state's screenshots before them.
+ */
 async function photograph(results) {
   let taken = 0;
-  for (const r of results.filter(r => !r.review)) {
+  for (const r of [...results.filter(r => !r.review), ...results.filter(r => r.review)]) {
     for (const n of r.nodes) {
       const key = issueKey(r.id, n);
       if (shotKeys.has(key)) { n.shot = shotKeys.get(key); continue; }
       shotKeys.set(key, null);
-      issueCount++;
+      if (!r.review) issueCount++;
       if (shots >= MAX_SHOTS || taken >= MAX_SHOTS_PER_STATE) continue;
       const clip = await highlight(page, n.target).catch(() => null);
       if (!clip) continue;

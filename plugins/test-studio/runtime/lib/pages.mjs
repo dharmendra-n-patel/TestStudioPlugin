@@ -42,5 +42,24 @@ export async function pagesToCheck({ repo, settings, session, progress, page }) 
   return pages;
 }
 
+/**
+ * The pages a scan names in its results ("/path", "/path › view"), from pages.json, for a rescan of the master list's
+ * pending issues. A page pages.json doesn't have is opened by its URL; a view it doesn't have can't be reached, and is
+ * returned in `missing`. Pages the route rules leave out are dropped.
+ */
+export function pagesNamed({ repo, settings, names }) {
+  const pagesFile = join(repo, FOLDER, 'pages.json');
+  const all = (existsSync(pagesFile) ? readJson(pagesFile).pages ?? [] : []).filter(p => !p.missingSince);
+  const nameOf = p => pathOf(p.url) + (p.view ? ` › ${p.view}` : '');
+  const pages = [], missing = [];
+  for (const name of names) {
+    const found = all.find(p => nameOf(p).toLowerCase() === name.toLowerCase())
+      ?? (name.includes(' › ') ? null : { url: new URL(name, settings.baseUrl).toString(), title: null });
+    if (!found) missing.push(name);
+    else if (keepsRoute(settings, new URL(found.url).pathname) && !pages.includes(found)) pages.push(found);
+  }
+  return { pages: pages.sort((a, b) => a.url.toLowerCase().localeCompare(b.url.toLowerCase())), missing };
+}
+
 /** The pages as a11y-scan.mjs's input takes them. */
 export const scanTargets = pages => pages.map(p => ({ path: pathOf(p.url), title: p.title, view: p.view ?? null, steps: p.steps ? JSON.parse(p.steps) : null }));

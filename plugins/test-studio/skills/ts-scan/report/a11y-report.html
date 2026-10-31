@@ -301,7 +301,7 @@
       const shot = i.screenshotFile && D.shots[i.screenshotFile];
       return `<details class="el"><summary><span class="sel mono">${esc(i.target)}</span><span class="where">${esc(i.occurrences[0].pagePath)}${first && first.steps.length ? ' · ' + esc(first.label.toLowerCase()) : ''}${i.occurrences.length > 1 ? ` · +${i.occurrences.length - 1} more ${i.occurrences.length === 2 ? 'page' : 'pages'}` : ''}</span></summary>
         <div class="el-body${shot ? '' : ' noshot'}">
-          ${shot ? `<figure><img src="${shot}" alt="The failing element on ${esc(i.occurrences[0].pagePath)}, outlined" loading="lazy"><figcaption>${esc(i.occurrences[0].pagePath)} · ${esc(first ? first.label.toLowerCase() : '')}</figcaption></figure>` : ''}
+          ${shot ? `<figure><img src="${shot}" alt="The element on ${esc(i.occurrences[0].pagePath)}, outlined" loading="lazy"><figcaption>${esc(i.occurrences[0].pagePath)} · ${esc(first ? first.label.toLowerCase() : '')}</figcaption></figure>` : ''}
           <div>
             <pre><code>${esc(i.html)}</code></pre>
             ${checks(i.failureSummary)}

@@ -34,7 +34,7 @@ export function resolveSession(repo, baseUrl) {
 /** Refuses a file in .teststudio/ (outside the local scan and result folders) that looks like a browser session. */
 export function checkRepo(repo) {
   const dir = join(repo, '.teststudio');
-  const local = ['skill-scans', 'audits'].map(d => join(dir, d));
+  const local = ['skill-scans', 'audits', 'issues'].map(d => join(dir, d));
   const walk = d => readdirSync(d, { withFileTypes: true }).flatMap(e => {
     const p = join(d, e.name);
     return e.isDirectory() ? (local.some(l => inside(l, p)) ? [] : walk(p)) : e.name.endsWith('.json') ? [p] : [];
