@@ -1,0 +1,85 @@
+---
+name: ts-audit
+description: Audit a web app's pages against every WCAG 2.2 A and AA criterion with what this machine can test (Chrome, Edge, Playwright's Firefox and WebKit, phone and tablet emulation, and NVDA if asked), and say per criterion what failed, what a person must check, and what couldn't be tested here. Use when the user asks for a full audit, a WCAG audit, an audit across browsers or devices, or a criterion-by-criterion result, in a repo with a .teststudio/ folder. For a quick scan or a comparison with the last scan, use the ts-scan skill.
+---
+
+# ts-audit
+
+Runs Test Studio's scan in every setup this machine supports, adds checks the scan doesn't do (label in name,
+orientation, content on hover, focus hidden under sticky content, focus or input changing the page, unannounced
+status messages, field contrast), and reports each of the 55 WCAG 2.2 A and AA criteria with one status:
+
+- **Failures found**, **To review**: what the checks found, merged across setups.
+- **No automated failures** (or "…; a person checks the rest"): the checks ran and found nothing. Never a pass.
+- **Needs a person**: no automated check exists (captions, error suggestions, consistent navigation).
+- **Not tested here**: a check exists but couldn't run here (no device setup, data changes not allowed).
+- **Not applicable**: only the audio and video criteria, when no page has any.
+
+**The audit is a script, not you.** Your job is to run it, read its summary, check its issues against the source,
+explain it and help fix it.
+
+## Rules
+
+- **Never open a browser yourself** to check a page. Only the scripts drive browsers.
+- **No compliance claims.** Say "no automated failures", never "passes" or "conforms". Every audit leaves criteria
+  for a person: say which.
+- **Never install anything without asking.** Playwright's Firefox and WebKit builds are downloads (about 100 MB
+  each); a setup whose browser isn't installed is reported as not run, with the reason. If the user wants it, ask
+  first, then run `node node_modules/playwright-core/cli.js install firefox webkit` in `${CLAUDE_PLUGIN_ROOT}/runtime`.
+- **NVDA only when the user asks** (`--nvda`), and only after telling them what happens: NVDA restarts with its
+  speech log on, a Chrome window opens and must stay in front, and they must not use the keyboard or mouse until the
+  desktop setup is done (a few minutes a page). The screen must stay unlocked: when it's locked no window can be in
+  front, and the audit runs without NVDA and says so. NVDA's speech log also records what's typed while it runs; the script
+  puts NVDA back as it was afterwards (restarted with its own settings, or quit if it wasn't running).
+- **Device setups are emulation.** Say "iPhone 15, WebKit emulation", never "Safari on iPhone": there's no VoiceOver,
+  TalkBack or real device. JAWS, VoiceOver, TalkBack and voice control aren't used: their criteria stay "Needs a
+  person" or "Not tested here".
+- **Sign-in is the ts-auth skill's job**, and marks are the ts-scan skill's (`mark.mjs`): an audit honours the repo's
+  marks.
+
+## Steps
+
+1. **Check the repo** as the ts-scan skill does: `.teststudio/teststudio.json`, and `pages.json` unless the user named
+   one page.
+2. **Run the audit** in the background; it scans the pages once per setup, so it takes several times as long as a
+   scan:
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path] [--nvda]
+   ```
+
+   - `--page` as in the ts-scan skill (without its leading slash).
+   - Follow it with the Monitor tool, exactly as the ts-scan skill does (`runtime/lib/watch.mjs`), and pass each
+     event on as one short line.
+   - The setups, each skipped when its browser can't start: desktop in the app's browser (`browser` in
+     teststudio.json; every check, standard depth), Firefox and WebKit desktop, iPhone 15 and iPad Pro 11 (WebKit),
+     Pixel 7 and Galaxy Tab S9 (Chromium). All but the first are quick (one click deep) and leave out the keyboard
+     walk and the UI check.
+   - Exit codes as the ts-scan skill's.
+3. **Read the summary** it prints (also `.teststudio/audits/<id>/audit.json`):
+   - `counts`: criteria by status. `criteria`: each one's status, and `why` for "Not tested here" and "Not
+     applicable".
+   - `setups`: which ran and which didn't, with the reason. Mention every one that didn't.
+   - `issues` and `review`: merged across setups, each with `criteria`, `pages` and `setups`.
+   - `nvda`: whether it listened, and steps it flagged (NVDA saying "unavailable": focus on a control that was just
+     disabled). The transcript is in the report.
+4. **Check the issues against the source** as the ts-scan skill does (its step 4), before reporting them.
+5. **Report in a few lines:**
+   - The setups that ran, and the ones that didn't with why.
+   - Criteria with failures, each with its issues worth fixing first.
+   - What to review, and what NVDA's transcript shows when it listened.
+   - The criteria that need a person, grouped (media, content, consistency, input), and what's not tested here.
+   - Where the report is (`report`): `audit.html`, with each setup's own report linked from it.
+   - Then offer to fix issues (the ts-scan skill's step 6), and to rescan the pages involved.
+
+## Files
+
+- `scripts/run-audit.mjs`: the entry point. Finds the browsers (`runtime/scripts/engines.mjs`) and NVDA, runs
+  `runtime/scripts/a11y-scan.mjs` once per setup with `audit: true` (and `device` for the phone and tablet setups),
+  builds each setup's scan with the ts-scan skill's `assemble.mjs`, and writes the audit.
+- `runtime/scripts/audit-checks.mjs`: the checks only an audit runs. Their rules are in the ts-scan skill's
+  `custom-rules.json` (`source: "audit"`).
+- `scripts/audit-report.mjs`: one status per criterion, the issues merged across setups, and `audit.html`.
+- `coverage.json`: for each criterion, what the checks cover and what a person checks.
+- `scripts/nvda.mjs`: starting NVDA with its speech log, reading it back, and grouping it by the scan's steps.
+- Output: `.teststudio/audits/<id>/`, local and never committed, the newest three kept.

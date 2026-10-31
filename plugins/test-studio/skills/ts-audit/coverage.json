@@ -1,0 +1,267 @@
+{
+ "about": "For each WCAG 2.2 A and AA criterion: how much the audit's automated checks cover (full, partial, none), whether it only applies with audio or video (media), whether a screen reader is how a person checks it (screenReader), what the audit does (how), and whether axe checks it (axe: it counts as checked whenever axe ran, since axe records nothing for a rule with nothing on the page to apply to) and what a person still checks (person). 'full' still means only what automation can test; it is never a conformance claim.",
+ "criteria": {
+  "1.1.1": {
+   "auto": "partial",
+   "axe": true,
+   "screenReader": true,
+   "how": "axe: images, icons and controls have a text alternative.",
+   "person": "Whether each alternative says what the image is for; decorative images are hidden."
+  },
+  "1.2.1": {
+   "auto": "none",
+   "media": true,
+   "person": "Prerecorded audio has a transcript; prerecorded video without sound has a description or audio track."
+  },
+  "1.2.2": {
+   "auto": "none",
+   "media": true,
+   "person": "Prerecorded video has accurate captions."
+  },
+  "1.2.3": {
+   "auto": "none",
+   "media": true,
+   "person": "Prerecorded video has audio description or a full text alternative."
+  },
+  "1.2.4": {
+   "auto": "none",
+   "media": true,
+   "person": "Live video has captions."
+  },
+  "1.2.5": {
+   "auto": "none",
+   "media": true,
+   "person": "Prerecorded video has audio description."
+  },
+  "1.3.1": {
+   "auto": "partial",
+   "axe": true,
+   "screenReader": true,
+   "how": "axe: headings, lists, tables, form labels and landmarks are marked up.",
+   "person": "Structure shown only visually (bold text as a heading, a layout table) is marked up too."
+  },
+  "1.3.2": {
+   "auto": "none",
+   "screenReader": true,
+   "how": "The reading order is in each setup's report (Screen reader section).",
+   "person": "The reading order makes sense."
+  },
+  "1.3.3": {
+   "auto": "none",
+   "person": "Instructions don't rely on shape, size, position or sound alone."
+  },
+  "1.3.4": {
+   "auto": "full",
+   "how": "Device setups: the page in portrait and in landscape."
+  },
+  "1.3.5": {
+   "auto": "partial",
+   "axe": true,
+   "how": "axe: autocomplete values are valid.",
+   "person": "Fields that ask about the user (name, email) have the right autocomplete."
+  },
+  "1.4.1": {
+   "auto": "partial",
+   "axe": true,
+   "how": "axe: links in text stand out by more than color.",
+   "person": "Nothing else relies on color alone (errors, required fields, charts)."
+  },
+  "1.4.2": {
+   "auto": "none",
+   "media": true,
+   "person": "Audio that plays by itself can be paused or turned down."
+  },
+  "1.4.3": {
+   "auto": "full",
+   "axe": true,
+   "how": "axe: text contrast. Text over images is listed to review."
+  },
+  "1.4.4": {
+   "auto": "full",
+   "how": "UI check: the page at 200% zoom (640 px wide)."
+  },
+  "1.4.5": {
+   "auto": "none",
+   "person": "Text isn't shown as an image (logos aside)."
+  },
+  "1.4.10": {
+   "auto": "full",
+   "how": "UI check: the page at 320 px wide."
+  },
+  "1.4.11": {
+   "auto": "partial",
+   "how": "Form fields' edges (listed to review).",
+   "person": "Focus indicators, icons and charts have 3:1 contrast."
+  },
+  "1.4.12": {
+   "auto": "full",
+   "how": "UI check: WCAG's text-spacing values."
+  },
+  "1.4.13": {
+   "auto": "partial",
+   "how": "Desktop setups: hovering up to 25 controls a page.",
+   "person": "Content shown on keyboard focus can be closed with Escape and stays put."
+  },
+  "2.1.1": {
+   "auto": "partial",
+   "how": "Tab walk: every control is reached.",
+   "person": "Everything works with the keyboard alone (drag and drop, custom widgets, arrow keys)."
+  },
+  "2.1.2": {
+   "auto": "full",
+   "how": "Tab walk: focus never gets stuck."
+  },
+  "2.1.4": {
+   "auto": "none",
+   "person": "Single-key shortcuts can be turned off or changed."
+  },
+  "2.2.1": {
+   "auto": "none",
+   "person": "Time limits (a session timeout) can be turned off or extended, with a warning that a screen reader announces."
+  },
+  "2.2.2": {
+   "auto": "partial",
+   "axe": true,
+   "how": "axe: no blink or marquee elements.",
+   "person": "Moving, scrolling or auto-updating content can be paused."
+  },
+  "2.3.1": {
+   "auto": "none",
+   "person": "Nothing flashes more than three times a second."
+  },
+  "2.4.1": {
+   "auto": "full",
+   "how": "The skip link moves focus; axe's bypass rule."
+  },
+  "2.4.2": {
+   "auto": "partial",
+   "axe": true,
+   "how": "axe: the page has a title.",
+   "person": "The title says what the page is."
+  },
+  "2.4.3": {
+   "auto": "partial",
+   "how": "Tab walk order, focus after clicks, and focus in dialogs.",
+   "person": "The order makes sense everywhere."
+  },
+  "2.4.4": {
+   "auto": "partial",
+   "axe": true,
+   "how": "axe: links have names; links with one name go to one place.",
+   "person": "Each link's text (with its context) says where it goes."
+  },
+  "2.4.5": {
+   "auto": "none",
+   "person": "There's more than one way to find a page (navigation, search, a site map)."
+  },
+  "2.4.6": {
+   "auto": "none",
+   "screenReader": true,
+   "person": "Headings and labels describe what they introduce."
+  },
+  "2.4.7": {
+   "auto": "full",
+   "how": "Tab walk: focus is visible at every stop."
+  },
+  "2.4.11": {
+   "auto": "full",
+   "how": "Tab walk: nothing fixed or sticky hides the focused control."
+  },
+  "2.5.1": {
+   "auto": "none",
+   "person": "Anything done with a multi-finger or path gesture can be done with one tap."
+  },
+  "2.5.2": {
+   "auto": "none",
+   "person": "Actions happen on release, not on press, or can be undone."
+  },
+  "2.5.3": {
+   "auto": "full",
+   "how": "Controls' accessible names contain the text they show."
+  },
+  "2.5.4": {
+   "auto": "none",
+   "person": "Anything done by shaking or tilting can be done another way and turned off."
+  },
+  "2.5.7": {
+   "auto": "none",
+   "person": "Anything done by dragging can be done with single taps or clicks."
+  },
+  "2.5.8": {
+   "auto": "full",
+   "axe": true,
+   "how": "axe: targets are at least 24 by 24 px or spaced apart."
+  },
+  "3.1.1": {
+   "auto": "full",
+   "axe": true,
+   "how": "axe: the page's language is set and valid."
+  },
+  "3.1.2": {
+   "auto": "none",
+   "person": "Passages in another language are marked with lang."
+  },
+  "3.2.1": {
+   "auto": "full",
+   "how": "Tab walk: focus arriving on a control doesn't change the page."
+  },
+  "3.2.2": {
+   "auto": "full",
+   "needsDataChanges": true,
+   "how": "Choosing another option in a list doesn't change the page (only where data changes are allowed).",
+   "person": "Changing other fields doesn't change the page unexpectedly."
+  },
+  "3.2.3": {
+   "auto": "none",
+   "person": "Navigation repeated on pages is in the same order."
+  },
+  "3.2.4": {
+   "auto": "none",
+   "person": "Things that do the same thing are named the same on every page."
+  },
+  "3.2.6": {
+   "auto": "none",
+   "person": "Help (contact details, chat) is in the same place on every page."
+  },
+  "3.3.1": {
+   "auto": "none",
+   "screenReader": true,
+   "person": "Errors are described in text and announced."
+  },
+  "3.3.2": {
+   "auto": "partial",
+   "axe": true,
+   "how": "axe and the visible-label check: fields have labels.",
+   "person": "Labels and instructions say what to enter (formats, required fields)."
+  },
+  "3.3.3": {
+   "auto": "none",
+   "person": "Error messages suggest how to fix the input."
+  },
+  "3.3.4": {
+   "auto": "none",
+   "person": "Legal, financial or data submissions can be reviewed, corrected or undone."
+  },
+  "3.3.7": {
+   "auto": "none",
+   "person": "Information already entered isn't asked for again in the same process."
+  },
+  "3.3.8": {
+   "auto": "none",
+   "person": "Signing in doesn't require remembering or transcribing (passwords can be pasted, password managers work)."
+  },
+  "4.1.2": {
+   "auto": "partial",
+   "axe": true,
+   "screenReader": true,
+   "how": "axe: controls' names, roles and states.",
+   "person": "Custom widgets report their state (expanded, selected) as it changes."
+  },
+  "4.1.3": {
+   "auto": "partial",
+   "screenReader": true,
+   "how": "Messages that appear after a click are in live regions (listed to review).",
+   "person": "Status messages are announced without moving focus."
+  }
+ }
+}

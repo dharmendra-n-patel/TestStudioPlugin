@@ -37,7 +37,7 @@ export function build(raw, header) {
     states.push(state);
     for (const p of s.passes) { passed.add(p.id); criteriaFromTags(p.tags).forEach(c => checkedCriteria.add(c)); }
     for (const c of s.checked ?? [])
-      (c === 'keyboard' ? customRules.walkCriteria : c === 'ui-check' ? customRules.uiCheckCriteria : []).forEach(x => checkedCriteria.add(x));
+      (c === 'keyboard' ? customRules.walkCriteria : c === 'ui-check' ? customRules.uiCheckCriteria : customRules.auditCriteria[c] ?? []).forEach(x => checkedCriteria.add(x));
 
     for (const r of s.results) {
       const rule = ruleFor(r, rules);

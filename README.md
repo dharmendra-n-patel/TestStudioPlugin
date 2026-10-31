@@ -8,6 +8,7 @@ repo and needs only Node.js 20 or later and Chrome or Edge.
 | `test-studio:ts-discover` | Finds the app's pages and views into `.teststudio/pages.json`. It sets up `.teststudio/` first when there's none. |
 | `test-studio:ts-auth` | Opens a browser window for you to sign in (IU Login, Entra ID, the app's own form). The session is saved outside the repo. |
 | `test-studio:ts-scan` | Scans the pages (axe-core plus Test Studio's keyboard, UI and clickable-area checks), compares with the last scan, writes an HTML report, helps fix issues in the source, and marks the ones that aren't real. |
+| `test-studio:ts-audit` | Audits the pages against every WCAG 2.2 A and AA criterion with what the machine has: desktop browsers, phone and tablet emulation, extra checks, and NVDA when asked. Says per criterion what failed, what a person must check, and what couldn't be tested here. |
 
 Ask in plain words, such as "discover the app at http://localhost:5000", "sign in for scanning" or "scan
 /projects/5", or call a skill by name. Scans are read-only: no forms are submitted, and nothing that looks
@@ -19,7 +20,7 @@ as failed, not left looking busy. The progress log is `runtime/lib/progress.mjs`
 `runtime/lib/watch.mjs`.
 
 In the repo, `.teststudio/teststudio.json` (settings) and `.teststudio/marks/` (issues marked as not real) are
-committed. `pages.json` and `skill-scans/` are local to each developer.
+committed. `pages.json`, `skill-scans/` and `audits/` are local to each developer.
 
 ## Install
 
@@ -69,6 +70,8 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 | "What does a screen reader say on the Sources view?" | Shows the reading order (what the down arrow reads) or the Tab order of that page or UI state, from the latest scan, with problems marked. |
 | "Any screen reader problems on /projects/5?" | Lists each line with a problem once, with where it's heard. |
 | "What's new since the last scan?" | Compares with the last comparable scan: new issues, and issues no longer found. |
+| "Audit /projects/5", "full audit of the app" | Scans in every setup the machine supports (desktop Chrome or Edge, Firefox, WebKit, iPhone, iPad and Android emulation), with the audit's extra checks, and reports all 55 WCAG 2.2 A and AA criteria. Setups whose browser isn't installed are listed as not run. |
+| "Audit /projects/5 with NVDA" | The same, with NVDA listening to the desktop setup in a visible window (Windows, NVDA installed). Keep off the keyboard and mouse until it's done; the report has what NVDA said. |
 | "Fix the top issues" | Finds each issue's source, fixes it, and rescans only the pages involved. |
 | "Yes, that's a false positive" | Confirms a likely false positive (see below): it becomes a mark. |
 | "No, that one's real" | Puts a likely false positive back among the failures. |
@@ -156,6 +159,10 @@ node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--pa
 node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<rule> --target=<target> --kind=false-positive|by-design --note="<reason>"
 ```
 
+```bash
+node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--page=projects/5] [--nvda]
+```
+
 - `--url` is needed only to set up a repo that has no `.teststudio/` yet.
 - Give `--page` without its leading slash. Git Bash on Windows turns an argument that starts with `/` into a
   Windows path.
@@ -171,7 +178,10 @@ node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<r
   discovery use it instead of a saved sign-in.
 
 The scan writes `.teststudio/skill-scans/<id>/` with `summary.json` (also printed on stdout), `report.html` and
-screenshots, and keeps the newest five scans.
+screenshots, and keeps the newest five scans. The audit writes `.teststudio/audits/<id>/` with `audit.json` (its
+summary is printed on stdout), `audit.html` and a folder per setup with that setup's `scan.json` and `report.html`,
+and keeps the newest three audits. Its Firefox and WebKit setups need Playwright's own builds, a separate download:
+`node node_modules/playwright-core/cli.js install firefox webkit` in `plugins/test-studio/runtime`.
 
 | Exit code | Meaning |
 |---|---|
@@ -186,7 +196,7 @@ screenshots, and keeps the newest five scans.
 
 - `.claude-plugin/marketplace.json`: this folder is a marketplace with one plugin.
 - `plugins/test-studio/.claude-plugin/plugin.json`: the plugin.
-- `plugins/test-studio/skills/`: the three skills.
+- `plugins/test-studio/skills/`: the four skills.
 - `plugins/test-studio/runtime/`: shared by the skills. It holds the browser scripts, the shared code and the npm
   packages.
 

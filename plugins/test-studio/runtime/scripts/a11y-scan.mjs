@@ -9,7 +9,7 @@
 // goes to stderr as "TS_PROGRESS {json}" lines; "stop" on stdin ends the scan after the current page. Everything
 // found goes to <outDir>/raw.json (read by the ts-scan skill's assemble.mjs), with screenshots, snapshots and trees beside it; stdout
 // gets one summary line.
-import { chromium, firefox, webkit } from '@playwright/test';
+import { chromium, firefox, webkit, devices } from '@playwright/test';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
@@ -20,8 +20,9 @@ import {
   INIT_SCRIPT, readLive, runAxe, runScannerChecks, textCheck, reflowCheck, drawOverlay, rectsFor, highlight, clearHighlight,
   tabWalk, analyzeWalk, dialogCheck, analyzeDialog, toResults, axTree, focusedAxNode,
 } from './a11y-checks.mjs';
+import { hasMedia, labelInName, fieldContrast, hoverContent, focusObscured, statusMessages, unheardMessages, orientationCheck } from './audit-checks.mjs';
+import { bringToFront } from './windows.mjs';
 
-const VIEWPORT = { width: 1280, height: 800 };
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa', 'best-practice'];
 // WCAG 1.4.12's test values.
 const SPACING_CSS = '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }';
@@ -38,6 +39,12 @@ const checks = { crawl: true, keyboard: true, uiCheck: true, tree: true, ...(inp
 const depth = ['quick', 'deep'].includes(input.depth) ? input.depth : 'standard';
 const MAX_DEPTH = depth === 'quick' ? 1 : 10;
 const MAX_SHOTS = depth === 'deep' ? Infinity : 150, MAX_SHOTS_PER_STATE = depth === 'deep' ? Infinity : 10;
+// The ts-audit skill's runs: its extra checks (audit-checks.mjs), a Playwright device profile ("iPhone 15") to emulate,
+// and, while NVDA listens, a visible window kept in front.
+const audit = input.audit === true;
+const device = input.device ? devices[input.device] : null;
+if (input.device && !device) { console.error(`Unknown device profile: ${input.device}`); process.exit(2); }
+const VIEWPORT = device?.viewport ?? { width: 1280, height: 800 };
 // A page's or view's crawl has no click or state limit; MAX_DEPTH bounds it.
 const base = new URL(baseUrl);
 mkdirSync(outDir, { recursive: true });
@@ -51,7 +58,7 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data', text => { if (text.includes('stop')) stopRequested = true; });
 process.stdin.on('error', () => { });
 
-const raw = { axeVersion: '', interactions: 0, stopped: false, skipped: [], states: [], uiChecks: [] };
+const raw = { axeVersion: '', interactions: 0, stopped: false, skipped: [], states: [], uiChecks: [], media: false };
 const skippedSet = new Set();
 const skip = why => { if (!skippedSet.has(why) && skippedSet.size < 200) { skippedSet.add(why); raw.skipped.push(why); } return false; };
 const progress = (message, extra = {}) => process.stderr.write(`TS_PROGRESS ${JSON.stringify({ message, ...extra })}\n`);
@@ -75,7 +82,7 @@ let context, page, cdp, pending;
 
 async function startContext() {
   if (context) await context.close().catch(() => { });
-  context = await browser.newContext({ viewport: VIEWPORT, ...(storageState ? { storageState } : {}) });
+  context = await browser.newContext({ ...(device ?? { viewport: VIEWPORT }), ...(storageState ? { storageState } : {}) });
   await context.addInitScript({ path: axePath });
   await context.addInitScript({ content: INIT_SCRIPT });
   // New tabs a click opens aren't followed; alert/confirm/prompt are dismissed, so "Are you sure?" cancels.
@@ -271,6 +278,11 @@ async function capture(pagePath, title, steps, url, snap, events = []) {
   state.results.push(...axe.results);
   state.passes = axe.passes;
   state.results.push(...await runScannerChecks(page).catch(() => []));
+  if (audit) {
+    state.results.push(...toResults([...await labelInName(page), ...await fieldContrast(page)]));
+    state.checked.push('label-in-name', 'field-contrast');
+    if (await hasMedia(page)) raw.media = true;
+  }
   if (checks.tree) {
     try { const tree = await axTree(cdp); state.treeFile = `tree-${n3}.json`; writeFileSync(join(outDir, state.treeFile), JSON.stringify(tree)); }
     catch (e) { process.stderr.write(`tree of ${pagePath} failed: ${plainError(e.message)}\n`); }
@@ -304,6 +316,7 @@ async function addKeys(results) {
 
 /** The UI check: the page at 1280 px, 320 px, 640 px and with text spacing, each with its issues boxed on a screenshot. */
 async function uiCheck(state) {
+  if (audit) report('UI check');
   const findings = [];
   const shoot = async (variant, items) => {
     const numbered = items.filter(x => x.rect).map((x, i) => ({ ...x, n: i + 1 }));
@@ -353,13 +366,57 @@ async function uiCheck(state) {
 
 /** Tab walk on the page as loaded, with each stop's accessibility node for the screen reader's Tab order. */
 async function keyboard(state) {
-  const order = [];
+  if (audit) report('Tab walk');
+  const order = [], extra = [];
+  const start = page.url();
+  // In an audit, each stop is also checked for being hidden under something fixed (2.4.11), and the page for having
+  // changed when focus arrived (3.2.1).
+  const onStop = async s => {
+    if (checks.tree) { const n = await focusedAxNode(cdp).catch(() => null); if (n) order.push(n); }
+    if (!audit) return;
+    const hidden = await focusObscured(page);
+    if (hidden && !extra.some(x => x.target === hidden.sel))
+      extra.push({ id: 'ts-focus-obscured', review: false, target: hidden.sel, html: hidden.html, summary: `With focus on it, ${hidden.by} covered all of it.` });
+    if (pathOf(page.url()) !== pathOf(start) && !extra.some(x => x.id === 'ts-focus-change'))
+      extra.push({ id: 'ts-focus-change', review: false, target: s.sel, html: s.html, summary: `Tabbing onto it went to ${relativePath(page.url()) ?? page.url()}.` });
+  };
   let walk;
-  try { walk = await tabWalk(page, checks.tree ? async () => { const n = await focusedAxNode(cdp).catch(() => null); if (n) order.push(n); } : null); }
+  try { walk = await tabWalk(page, checks.tree || audit ? onStop : null); }
   catch (e) { process.stderr.write(`keyboard check on ${state.pagePath} failed: ${plainError(e.message)}\n`); return; }
-  if (walk.complete) state.checked.push('keyboard');
+  if (walk.complete) state.checked.push('keyboard', ...(audit ? ['focus-obscured', 'on-focus'] : []));
   if (order.length) { state.tabOrderFile = `tab-${String(state.id).padStart(3, '0')}.json`; writeFileSync(join(outDir, state.tabOrderFile), JSON.stringify(order)); }
-  await addFindings(state, analyzeWalk(walk));
+  await addFindings(state, [...analyzeWalk(walk), ...extra]);
+}
+
+/**
+ * The ts-audit skill's checks on the page as loaded: content shown on hover (with a mouse, not on a touch device),
+ * the other orientation (on a device), and lists that change the page when an option is chosen (only where data
+ * changes are allowed: choosing may save). Returns false when the page couldn't be opened again.
+ */
+async function auditPage(state, reach) {
+  if (await reach()) return false;
+  const findings = [];
+  if (!device) { report('hover check'); findings.push(...await hoverContent(page)); state.checked.push('hover'); }
+  else { report('orientation check'); findings.push(...await orientationCheck(page, VIEWPORT, settle)); state.checked.push('orientation'); }
+  if (allowDataChanges) {
+    report('list check');
+    const lists = Math.min(5, await page.locator('select:visible').count().catch(() => 0));
+    for (let i = 0; i < lists; i++) {
+      if (i > 0 && await reach()) break;
+      const select = page.locator('select:visible').nth(i);
+      const next = await select.evaluate(e => e.disabled || e.multiple || e.options.length < 2 ? null
+        : { index: (e.selectedIndex + 1) % e.options.length, sel: window.__ts.cssPath(e), html: window.__ts.html(e) }).catch(() => null);
+      if (!next) continue;
+      const before = page.url();
+      await select.selectOption({ index: next.index }).catch(() => { });
+      await settle();
+      if (pathOf(page.url()) !== pathOf(before))
+        findings.push({ id: 'ts-input-change', review: false, target: next.sel, html: next.html, summary: `Choosing another option went to ${relativePath(page.url()) ?? page.url()}.` });
+    }
+    state.checked.push('input-change');
+  }
+  await addFindings(state, findings);
+  return true;
 }
 
 async function scanPage(target) {
@@ -381,6 +438,7 @@ async function scanPage(target) {
   };
   const error = await reach();
   if (error) { skip(`${where}: couldn't open it (${error})`); return; }
+  if (input.foreground) await bringToFront(page);
   if (!await showsSomething()) {
     // Blazor WebAssembly downloads its runtime with the DOM quiet, so the settle alone can return on the empty shell.
     await page.waitForFunction(() => !!(document.body?.innerText || '').trim(), null, { timeout: 10000 }).catch(() => { });
@@ -435,12 +493,18 @@ async function scanPage(target) {
   // A stop ends the page at the next step, keeping the states found so far, rather than after every click is tried.
   if (checks.uiCheck && !stopRequested) await uiCheck(loaded).catch(e => process.stderr.write(`UI check on ${where} failed: ${plainError(e.message)}\n`));
   if (checks.keyboard && !stopRequested) await keyboard(loaded);
+  if (audit && !stopRequested) {
+    const opened = await auditPage(loaded, reach).catch(e => { process.stderr.write(`audit checks on ${where} failed: ${plainError(e.message)}\n`); return true; });
+    if (!opened) return;
+  }
   if (!checks.crawl || stopRequested) return;
 
-  let dirty = checks.keyboard || checks.uiCheck; // focus moved, the viewport changed, or the skip link was followed
+  // Focus moved, the viewport changed, the skip link was followed, or the audit's checks hovered and chose.
+  let dirty = checks.keyboard || checks.uiCheck || audit;
   const initial = await candidates();
   const initialKeys = new Set(initial.map(c => c.key));
   const queue = initial.filter(clickable(where)).map(c => [c]);
+  if (audit && queue.length) loaded.checked.push('status-messages');
 
   while (queue.length && !stopRequested) {
     const path = queue.shift();
@@ -454,6 +518,7 @@ async function scanPage(target) {
     raw.interactions++;
     report(stepOf(last));
     const steps = path.map(stepOf);
+    const messagesBefore = audit ? await statusMessages(page) : [];
     const clickError = await click(last);
     if (clickError) { process.stderr.write(`${where}: ${stepOf(last)}: couldn't click (${clickError})\n`); continue; }
     await settle();
@@ -468,8 +533,9 @@ async function scanPage(target) {
       continue;
     }
     if (excluded(landed)) { skip(`${stepOf(last)} on ${where}: it opens ${landed}, which is excluded`); dirty = true; continue; }
-    // Read before anything else runs on the page; counted only if the click changed what's shown on this page.
-    const focusLost = !!lastClicked?.focusable && await focusOnPage();
+    // Read before anything else runs on the page; counted only if the click changed what's shown on this page. Not in
+    // WebKit: like Safari, it doesn't focus a link or button that's clicked, so focus is on the page after any click.
+    const focusLost = browserName !== 'webkit' && !!lastClicked?.focusable && await focusOnPage();
 
     const snap = await snapshot();
     const print = fingerprint(snap);
@@ -492,6 +558,7 @@ async function scanPage(target) {
     if (focusLost && !navigated && !dialog)
       await addFindings(state, [{ id: 'ts-focus-lost', review: false, target: lastClicked.sel, html: lastClicked.html,
         summary: `After ${steps.at(-1).replace(/^Click/, 'clicking')}, the page changed and focus went to the page itself.` }]);
+    if (audit && !navigated) await addFindings(state, unheardMessages(messagesBefore, await statusMessages(page), steps.at(-1)));
 
     if (!navigated && path.length < MAX_DEPTH)
       // Never the same control twice in one path: a dialog's Close then its opener again is a loop, not a new state, and
@@ -500,6 +567,7 @@ async function scanPage(target) {
         if (!path.some(p => p.role === next.role && p.name === next.name)) queue.push([...path, next]);
     // After queueing what's inside it: the check presses Escape, which may close the dialog.
     if (dialog && checks.keyboard) {
+      if (audit) report('dialog check');
       const d = await dialogCheck(page).catch(() => null);
       if (d) {
         state.events.push({ type: 'dialog', text: d.name || '' });

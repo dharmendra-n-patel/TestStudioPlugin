@@ -7,7 +7,7 @@ import { failActive } from './progress.mjs';
 export const FOLDER = '.teststudio';
 export const FORMAT = 1;
 /** The local-only entries in .teststudio/.gitignore. */
-export const IGNORED = ['pages.json', 'skill-scans/', '.lock'];
+export const IGNORED = ['pages.json', 'skill-scans/', 'audits/', '.lock'];
 
 /** An error whose message is for the user, with its exit code: 2 usage, 3 unreachable, 4 locked. */
 export class UserError extends Error { constructor(code, message) { super(message); this.code = code; } }

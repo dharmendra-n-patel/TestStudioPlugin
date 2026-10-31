@@ -13,11 +13,11 @@ import { build, classify, compare } from './assemble.mjs';
 import { writeReport } from './report.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, keepsRoute, lockRepo, ensureAnswering } = await import(new URL('repo.mjs', runtime));
+const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering } = await import(new URL('repo.mjs', runtime));
 const { ensurePackages, runScript } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
-const { discoverPages } = await import(new URL('discovery.mjs', runtime));
+const { pagesToCheck, scanTargets } = await import(new URL('pages.mjs', runtime));
 
 const KEEP = 5;
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -48,36 +48,7 @@ await run(async () => {
 
   const chromium = isChromium(browser);
   // With --page, that page and its views are discovered first, so the scan has its views as they are now.
-  const page = arg('page');
-  const wanted = page && (page.startsWith('/') ? page : '/' + page);
-  if (page) {
-    if (!keepsRoute(settings, new URL(wanted, baseUrl).pathname)) fail(2, `${wanted} is left out by includeRoutes or excludeRoutes in teststudio.json.`);
-    if (!chromium) process.stderr.write(`Discovery needs Chrome, Edge or Chromium, so ${wanted}'s views aren't looked for in ${browser}.\n`);
-    else {
-      try {
-        const { outcome } = await discoverPages({ repo, settings, session: found, progress, page: wanted });
-        progress.note(`discovered ${outcome}`);
-      } catch (e) {
-        // The page didn't load by its URL: what pages.json already has, or the URL alone, is scanned instead.
-        if (!(e instanceof UserError) || e.code !== 1) throw e;
-        process.stderr.write(`${e.message}\nScanning ${wanted} without discovering it first.\n`);
-      }
-    }
-  }
-
-  // The pages: still found, within the route rules; with --page, that page and its views.
-  const pagesFile = join(ts, 'pages.json');
-  if (!page && !existsSync(pagesFile)) fail(2, 'No pages discovered yet. Run discovery first (the ts-discover skill).');
-  const pathOf = url => { const u = new URL(url); return u.pathname + u.search; };
-  let pages = (existsSync(pagesFile) ? readJson(pagesFile).pages ?? [] : []).filter(p => !p.missingSince && keepsRoute(settings, new URL(p.url).pathname))
-    .sort((a, b) => a.url.toLowerCase().localeCompare(b.url.toLowerCase()));
-  if (page) {
-    pages = pages.filter(p => pathOf(p.url).toLowerCase() === wanted.toLowerCase()
-      || (p.view && new URL(p.url).pathname.replace(/\/$/, '').toLowerCase() === wanted.replace(/\/$/, '').toLowerCase()));
-    // Not discovered: opened by its URL alone, without the views discovery would have found.
-    if (!pages.length) pages = [{ url: new URL(wanted, baseUrl).toString(), title: null }];
-  }
-  if (!pages.length) fail(2, 'There are no pages to scan. Run discovery, and check the route rules in teststudio.json.');
+  const pages = await pagesToCheck({ repo, settings, session: found, progress, page: arg('page') });
 
   if (!chromium) process.stderr.write(`In ${browser} the scan skips the keyboard checks and the accessibility tree: they need Chrome, Edge or Chromium.\n`);
   progress.note(`checking ${pages.length} ${pages.length === 1 ? 'page or view' : 'pages and views'}, ${session ? 'signed in' : 'signed out'}`);
@@ -95,7 +66,7 @@ await run(async () => {
   const checks = settings.checks;
   const input = {
     baseUrl,
-    pages: pages.map(p => ({ path: pathOf(p.url), title: p.title, view: p.view ?? null, steps: p.steps ? JSON.parse(p.steps) : null })),
+    pages: scanTargets(pages),
     storageState: session, loginPath: null, signedIn: !!session,
     allowDataChanges, keepDestructiveGuard: true,
     exclude: settings.excludeRoutes,

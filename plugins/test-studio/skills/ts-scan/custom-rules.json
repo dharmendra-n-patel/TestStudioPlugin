@@ -10,6 +10,32 @@
   "1.4.10",
   "1.4.12"
  ],
+ "auditCriteria": {
+  "label-in-name": [
+   "2.5.3"
+  ],
+  "field-contrast": [
+   "1.4.11"
+  ],
+  "hover": [
+   "1.4.13"
+  ],
+  "focus-obscured": [
+   "2.4.11"
+  ],
+  "on-focus": [
+   "3.2.1"
+  ],
+  "input-change": [
+   "3.2.2"
+  ],
+  "status-messages": [
+   "4.1.3"
+  ],
+  "orientation": [
+   "1.3.4"
+  ]
+ },
  "rules": {
   "ts-keyboard-reachable": {
    "source": "keyboard",
@@ -255,6 +281,94 @@
    "tags": [
     "wcag2a",
     "wcag244"
+   ]
+  },
+  "ts-label-in-name": {
+   "source": "audit",
+   "help": "A control's name must contain the text it shows",
+   "description": "The control is named by aria-label or aria-labelledby with words that don't include its visible text. Speech-input users activate controls by saying what they see, and screen reader users hear a name that doesn't match the screen. Start the accessible name with the visible text, or remove the aria-label.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/label-in-name.html",
+   "impact": "serious",
+   "tags": [
+    "wcag21a",
+    "wcag253"
+   ]
+  },
+  "ts-field-contrast": {
+   "source": "audit",
+   "help": "A field's edge should have 3:1 contrast",
+   "description": "What shows where a form field is (its border, or its fill against the page) has less than 3:1 contrast with what's around it, so people with low vision may not find it. Darken the border, or give the field a fill that stands out.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag21aa",
+    "wcag1411"
+   ]
+  },
+  "ts-hover-content": {
+   "source": "audit",
+   "help": "Content shown on hover must stay and close with Escape",
+   "description": "Content that appears when the pointer is over a control (a tooltip, a popup) closed when the pointer moved onto it, or stayed after Escape. People who magnify the screen need to move onto it to read it, and keyboard users need to close it without moving away.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag21aa",
+    "wcag1413"
+   ]
+  },
+  "ts-focus-obscured": {
+   "source": "audit",
+   "help": "The focused control must not be hidden",
+   "description": "With keyboard focus on this control, something fixed or sticky (a header, a banner, a chat button) covered all of it, so a keyboard user can't see where focus is. Leave room for it (scroll-padding on the page for a sticky header) or move the covering element.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html",
+   "impact": "serious",
+   "tags": [
+    "wcag22aa",
+    "wcag2411"
+   ]
+  },
+  "ts-focus-change": {
+   "source": "audit",
+   "help": "Moving focus must not change the page",
+   "description": "Tabbing onto this control took the browser to another page. Changes of context must wait for the user to activate a control, not happen when it gets focus.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/on-focus.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag321"
+   ]
+  },
+  "ts-input-change": {
+   "source": "audit",
+   "help": "Changing a field must not change the page",
+   "description": "Choosing another option in this list took the browser to another page without the user pressing a button. Let the user choose first and then confirm with a button, or say beforehand what choosing does.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/on-input.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag322"
+   ]
+  },
+  "ts-status-message": {
+   "source": "audit",
+   "help": "Status and error messages must be announced",
+   "description": "A message appeared after a control was used, but it isn't in a live region and focus didn't move to it, so screen reader users don't hear it. Put it in a role=\"status\" region (role=\"alert\" for errors) that is on the page before the message is added, or move focus to it.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html",
+   "impact": "serious",
+   "tags": [
+    "wcag21aa",
+    "wcag413"
+   ]
+  },
+  "ts-orientation": {
+   "source": "audit",
+   "help": "Content must work in both orientations",
+   "description": "The page asked to rotate the device, or showed much less in one orientation. People with a device mounted in one orientation (on a wheelchair, say) can't rotate it. Let the layout adapt to both.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/orientation.html",
+   "impact": "serious",
+   "tags": [
+    "wcag21aa",
+    "wcag134"
    ]
   }
  }
