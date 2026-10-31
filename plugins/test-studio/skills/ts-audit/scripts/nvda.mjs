@@ -1,13 +1,16 @@
 // Listening with NVDA, for the ts-audit skill's --nvda (Windows only). NVDA is restarted with its input/output log
 // level, which writes everything it says to %TEMP%\nvda.log, and put back as it was afterwards: restarted with its own
-// settings if it was running, quit if it wasn't. The log level is a command-line option, so NVDA's saved settings
-// never change. While it listens, the Settings window is minimized and Do Not Disturb is on (off again afterwards if
-// it was off), so nothing takes the foreground from the scan's browser.
-import { existsSync, readFileSync } from 'node:fs';
+// settings if it was running, quit if it wasn't. It listens silently: started with a copy of the user's settings
+// (%TEMP%\nvda-silent) whose voice is "No speech", which still logs what it would have said. The log level and the
+// settings folder are command-line options, so NVDA's saved settings never change. While it listens, the Settings
+// window is minimized and Do Not Disturb is on (off again afterwards if it was off), so nothing takes the foreground
+// from the scan's browser.
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-const LOG = () => join(process.env.TEMP || process.env.TMP || '.', 'nvda.log');
+const TEMP = () => process.env.TEMP || process.env.TMP || '.';
+const LOG = () => join(TEMP(), 'nvda.log');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /** The installed NVDA's nvda.exe, or null (not Windows, or not installed). */
@@ -80,11 +83,31 @@ const quiet = dnd => {
   return ps.status === 0 ? Number(ps.stdout.trim()) : null;
 };
 
-/** Starts (or restarts) NVDA with speech logging. Returns what stopListening needs, or null when NVDA didn't start. */
+/** A copy of the user's NVDA settings (add-ons and profiles too, so NVDA says what it would for them) with no voice. */
+function silentConfig() {
+  const dir = join(TEMP(), 'nvda-silent'), mine = join(process.env.APPDATA || '', 'nvda');
+  rmSync(dir, { recursive: true, force: true });
+  if (process.env.APPDATA && existsSync(mine)) cpSync(mine, dir, { recursive: true, filter: f => !/[\\/]updates$/i.test(f) });
+  else mkdirSync(dir, { recursive: true });
+  // The voice is [speech]'s own `synth` key: its keys come before its [[voice]] subsections.
+  const ini = join(dir, 'nvda.ini');
+  const lines = existsSync(ini) ? readFileSync(ini, 'utf8').split(/\r?\n/) : [];
+  let at = lines.indexOf('[speech]');
+  if (at < 0) { lines.push('[speech]'); at = lines.length - 1; }
+  let key = at + 1;
+  while (key < lines.length && !/^\s*\[/.test(lines[key]) && !/^\s*synth\s*=/.test(lines[key])) key++;
+  if (/^\s*synth\s*=/.test(lines[key] ?? '')) lines[key] = '\tsynth = silence';
+  else lines.splice(at + 1, 0, '\tsynth = silence');
+  writeFileSync(ini, lines.join('\r\n'));
+  return dir;
+}
+
+/** Starts (or restarts) NVDA silently with speech logging. Returns what stopListening needs, or null when NVDA didn't start. */
 export async function startListening(exe) {
   const dnd = quiet();
   const was = running();
-  launch(exe, was ? ['-r', '--log-level=12'] : ['--log-level=12']);
+  const args = ['-c', silentConfig(), '--log-level=12'];
+  launch(exe, was ? ['-r', ...args] : args);
   // NVDA writes a new log when it starts; give it time to load before anything it should hear.
   for (let i = 0; i < 20; i++) { await wait(1000); if (i >= 6 && running() && existsSync(LOG()) && /NVDA initialized/.test(readFileSync(LOG(), 'utf8'))) return { exe, was, dnd }; }
   if (dnd === 0) quiet(0);

@@ -26,8 +26,8 @@ explain it and help fix it.
 - **Never install anything without asking.** Playwright's Firefox and WebKit builds are downloads (about 100 MB
   each); a setup whose browser isn't installed is reported as not run, with the reason. If the user wants it, ask
   first, then run `node node_modules/playwright-core/cli.js install firefox webkit` in `${CLAUDE_PLUGIN_ROOT}/runtime`.
-- **NVDA only when the user asks** (`--nvda`), and only after telling them what happens: NVDA restarts with its
-  speech log on, a Chrome or Edge window (the app's browser) opens and must stay in front, and they must not use the keyboard or mouse until the
+- **NVDA only when the user asks** (`--nvda`), and only after telling them what happens: NVDA restarts silently (a
+  copy of their NVDA settings with no voice) with its speech log on, a Chrome, Edge or Chromium window (the app's browser) opens and must stay in front, and they must not use the keyboard or mouse until the
   desktop setup is done (a few minutes a page). The screen must stay unlocked: when it's locked no window can be in
   front, and the audit runs without NVDA and says so. NVDA's speech log also records what's typed while it runs; the script
   puts NVDA back as it was afterwards (restarted with its own settings, or quit if it wasn't running). Before NVDA
