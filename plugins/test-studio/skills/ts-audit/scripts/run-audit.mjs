@@ -176,7 +176,7 @@ await run(async () => {
   }
   if (!runs.length) { rmSync(auditDir, { recursive: true, force: true }); fail(3, `No setup could check a page. ${skipped.map(s => `${s.setup.label}: ${s.reason}`).join(' ')}`); }
   const said = nvdaReason ? [] : transcript(events, speech);
-  if (listen && nvda && !nvdaReason && !said.length) nvdaReason = 'NVDA said nothing while the scan ran: the browser window may not have stayed in front (the keyboard or mouse used, or the screen locked).';
+  if (listen && nvda && !nvdaReason && !said.length) nvdaReason = 'NVDA said nothing while the scan ran: the browser window may not have stayed in front (the keyboard or mouse used, another window or a notification that took the foreground, or the screen locked).';
 
   const marksDir = join(ts, 'marks');
   const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => readJson(join(marksDir, f))) : [];

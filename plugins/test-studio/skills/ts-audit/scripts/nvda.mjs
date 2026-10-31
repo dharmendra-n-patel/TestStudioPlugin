@@ -1,7 +1,8 @@
 // Listening with NVDA, for the ts-audit skill's --nvda (Windows only). NVDA is restarted with its input/output log
 // level, which writes everything it says to %TEMP%\nvda.log, and put back as it was afterwards: restarted with its own
 // settings if it was running, quit if it wasn't. The log level is a command-line option, so NVDA's saved settings
-// never change.
+// never change. While it listens, the Settings window is minimized and Do Not Disturb is on (off again afterwards if
+// it was off), so nothing takes the foreground from the scan's browser.
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -37,18 +38,63 @@ const launch = (exe, args) => {
   spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath ${quote(exe)} -ArgumentList ${args.map(quote).join(',')}`], { stdio: 'ignore', timeout: 20000 });
 };
 
+// Before NVDA listens: minimizes the Windows Settings window (Windows won't hand the foreground from it to the scan's
+// browser, so NVDA keeps reading Settings), and turns on Do Not Disturb (a notification takes the foreground too).
+// Do Not Disturb is the shell's WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED state: 0 off, 1 priority only, 2 alarms
+// only. Prints what it was, so it can be put back.
+const QUIET = `
+Add-Type -Namespace TS -Name Q -MemberDefinition @'
+public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
+[DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, System.IntPtr l);
+[DllImport("user32.dll")] public static extern bool EnumChildWindows(System.IntPtr h, EnumProc p, System.IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+[DllImport("ntdll.dll")] public static extern int NtQueryWnfStateData(ref ulong name, System.IntPtr type, System.IntPtr id, out uint stamp, byte[] buf, ref uint size);
+[DllImport("ntdll.dll")] public static extern int NtUpdateWnfStateData(ref ulong name, byte[] buf, uint size, System.IntPtr type, System.IntPtr scope, uint stamp, uint check);
+'@
+# Settings is a store app: its frame (ApplicationFrameWindow) belongs to ApplicationFrameHost, its content to SystemSettings.
+$ids = @(Get-Process SystemSettings -ErrorAction SilentlyContinue | ForEach-Object Id)
+if (-not $env:TS_DND -and $ids.Count) {
+  [TS.Q]::EnumWindows({ param($h, $l)
+    $sb = New-Object System.Text.StringBuilder 64; [void][TS.Q]::GetClassName($h, $sb, 64)
+    if ($sb.ToString() -eq 'ApplicationFrameWindow' -and [TS.Q]::IsWindowVisible($h) -and -not [TS.Q]::IsIconic($h)) {
+      $script:settings = $false
+      [TS.Q]::EnumChildWindows($h, { param($c, $l) $p = 0; [void][TS.Q]::GetWindowThreadProcessId($c, [ref]$p); if ($ids -contains $p) { $script:settings = $true }; $true }, [IntPtr]::Zero) | Out-Null
+      if ($script:settings) { [TS.Q]::ShowWindow($h, 6) | Out-Null }
+    }
+    $true }, [IntPtr]::Zero) | Out-Null
+}
+$name = [uint64]'0x0D83063EA3BF1C75'
+$buf = New-Object byte[] 4; $size = [uint32]4; $stamp = [uint32]0
+if ([TS.Q]::NtQueryWnfStateData([ref]$name, [IntPtr]::Zero, [IntPtr]::Zero, [ref]$stamp, $buf, [ref]$size) -ne 0) { exit 1 }
+$was = [BitConverter]::ToInt32($buf, 0)
+$set = if ($env:TS_DND) { [int]$env:TS_DND } elseif ($was -eq 0) { 1 } else { $was }
+if ($set -ne $was -and [TS.Q]::NtUpdateWnfStateData([ref]$name, [BitConverter]::GetBytes($set), 4, [IntPtr]::Zero, [IntPtr]::Zero, 0, 0) -ne 0) { exit 1 }
+$was
+`;
+const quiet = dnd => {
+  const ps = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', QUIET], { encoding: 'utf8', env: { ...process.env, TS_DND: dnd ?? '' }, timeout: 20000 });
+  return ps.status === 0 ? Number(ps.stdout.trim()) : null;
+};
+
 /** Starts (or restarts) NVDA with speech logging. Returns what stopListening needs, or null when NVDA didn't start. */
 export async function startListening(exe) {
+  const dnd = quiet();
   const was = running();
   launch(exe, was ? ['-r', '--log-level=12'] : ['--log-level=12']);
   // NVDA writes a new log when it starts; give it time to load before anything it should hear.
-  for (let i = 0; i < 20; i++) { await wait(1000); if (i >= 6 && running() && existsSync(LOG()) && /NVDA initialized/.test(readFileSync(LOG(), 'utf8'))) return { exe, was }; }
+  for (let i = 0; i < 20; i++) { await wait(1000); if (i >= 6 && running() && existsSync(LOG()) && /NVDA initialized/.test(readFileSync(LOG(), 'utf8'))) return { exe, was, dnd }; }
+  if (dnd === 0) quiet(0);
   return null;
 }
 
-/** Puts NVDA back as it was: restarted without the log level if it was running, quit if it wasn't. */
+/** Puts NVDA back as it was: restarted without the log level if it was running, quit if it wasn't; and Do Not Disturb off if it was. */
 export async function stopListening(listening) {
   launch(listening.exe, listening.was ? ['-r'] : ['-q']);
+  if (listening.dnd === 0) quiet(0);
   await wait(3000);
 }
 
