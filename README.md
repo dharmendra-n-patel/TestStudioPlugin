@@ -1,7 +1,7 @@
 # Test Studio plugin for Claude Code
 
 Test Studio's page discovery, accessibility scans and WCAG audits, as Claude Code skills. The plugin stands alone: it
-works in any repo and needs only Node.js 20 or later and Chrome or Edge.
+works in any repo and needs only Node.js 20 or later and Chrome or Edge (see [Requirements](#requirements)).
 
 | Skill | What it does |
 |---|---|
@@ -36,6 +36,71 @@ and the device when there is one), with when it was first found, last found and 
 its element (kept in `issues/shots/` while the entry is open, since scan folders are pruned). Ask "what's still open?" or "rescan the open
 issues": `--pending` rescans only the pages with open issues, in a scan's setup or, for an audit, in every setup. The
 element is a CSS path, so a change in the markup around it can close an entry and open a similar one.
+
+## Requirements
+
+| Tool | Needed for | Install (Windows) |
+|---|---|---|
+| [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) | Everything | See its setup page. |
+| [Git](https://git-scm.com/downloads) | Installing and updating the plugin from Azure DevOps | `winget install --id Git.Git -e`. Git for Windows includes Git Credential Manager. |
+| [Node.js](https://nodejs.org/) 20 or later, with npm | Everything: the skills run Node scripts | `winget install --id OpenJS.NodeJS.LTS -e` |
+| Google Chrome or Microsoft Edge | Discovery, sign-in, scans, and the audit's desktop setup | `winget install --id Google.Chrome -e`. Edge comes with Windows. |
+| Playwright and axe-core | Everything | Installed by the plugin on first use (below). |
+| Playwright's Firefox and WebKit builds | Optional: the audit's Firefox and WebKit setups, and iPhone or iPad scans | Below. |
+| [NVDA](https://www.nvaccess.org/download/) | Optional: audits with NVDA (Windows only) | `winget install --id NVAccess.NVDA -e`. It must be installed, not the portable copy. |
+
+On macOS or Linux, install Node.js, Git and Chrome or Edge the usual way for that system; everything but NVDA works
+there.
+
+After installing, open a new terminal and check:
+
+```bash
+node --version
+```
+
+```bash
+npm --version
+```
+
+`node --version` must print v20 or later.
+
+### Playwright and axe-core
+
+The plugin pins `@playwright/test` and `axe-core` in `runtime/package.json`. The first discovery, sign-in, scan or
+audit runs `npm install` in the plugin's `runtime/` folder (about 10 MB, about a minute), so that first run needs
+access to the npm registry. Each plugin version has its own copy, so the first run after an update installs them
+again. Playwright drives the installed Chrome or Edge, so no browser is downloaded for that.
+
+To install them ahead of time, for example on a machine that is online only for setup, run `npm install` in the
+`runtime/` folder. For an installed plugin that's `~/.claude/plugins/cache/test-studio/test-studio/<version>/runtime`
+(`%USERPROFILE%\.claude\plugins\cache\test-studio\test-studio\<version>\runtime` on Windows); from a clone, it's
+`plugins/test-studio/runtime`.
+
+```bash
+npm install --no-audit --no-fund
+```
+
+### Playwright's browsers (optional)
+
+Firefox and WebKit aren't the installed browsers: Playwright needs its own builds of them, about 100 MB each, kept in
+Playwright's shared folder (`%LOCALAPPDATA%\ms-playwright` on Windows). Without them, an audit lists those setups as
+not run, and an iPhone or iPad scan stops with a message. Claude asks before downloading them. To install them
+yourself, after the packages above are installed, run this in the same `runtime/` folder:
+
+```bash
+node node_modules/playwright-core/cli.js install firefox webkit
+```
+
+On Linux, WebKit and Firefox also need system libraries:
+`sudo node node_modules/playwright-core/cli.js install-deps firefox webkit`.
+
+When the plugin's Playwright version changes, these builds are downloaded again for the new version.
+
+### NVDA (optional)
+
+Only "audit … with NVDA" uses it. Install NVDA normally, so it's in `Program Files\NVDA`. The audit restarts NVDA
+silently with its speech log on and puts it back as it was afterwards; your NVDA settings don't change. It needs
+Windows PowerShell, which comes with Windows, and an unlocked screen.
 
 ## Install
 
