@@ -80,8 +80,9 @@ export async function discoverPages({ repo, settings, session, progress, page = 
 
   // Merging: a page found again (by URL, ignoring case) takes the crawl's details and is no longer missing; pages
   // not found again are flagged, never removed, and only after a full crawl that reached at least half of the pages
-  // last seen (less is the app being down or signed out, not half its screens gone). One page's discovery judges only
-  // that page and its views.
+  // last seen (less is the app being down or signed out, not half its screens gone). Views don't count towards the
+  // half: a page reached whose views aren't found again has lost them (a sorted table discovery now leaves to the
+  // page). One page's discovery judges only that page and its views.
   const byUrl = new Map(existing.map(p => [p.url.toLowerCase(), p]));
   const added = [];
   for (const d of found) {
@@ -91,7 +92,7 @@ export async function discoverPages({ repo, settings, session, progress, page = 
   }
   const reached = new Set(found.map(p => p.url.toLowerCase()));
   const keeps = p => keepsRoute(settings, new URL(p.url).pathname) && (!page || onPage(p));
-  const lastSeen = existing.filter(p => !p.missingSince && keeps(p));
+  const lastSeen = existing.filter(p => !p.missingSince && !p.view && keeps(p));
   const missing = [];
   if (complete && lastSeen.filter(p => reached.has(p.url.toLowerCase())).length * 2 >= lastSeen.length)
     for (const p of existing.filter(p => !reached.has(p.url.toLowerCase()) && keeps(p) && !p.missingSince)) { p.missingSince = now; missing.push(p); }

@@ -205,6 +205,14 @@ the pages with one.
 | `standard` (default) | Up to ten clicks deep | On | Up to 150 a scan, 10 a state |
 | `deep` | Up to ten clicks deep | On | Every failing element |
 
+Repeats are checked twice a page, at every depth and in audits too. The same control on every row of a table, card
+or list item (a row's Edit, a card's Details) and a pager's page numbers are clicked on two of them. A UI state laid
+out like two already checked on the page, with other content (the next page of records, a third record's dialog),
+isn't checked again; the scan's skipped list says how many there were. Different commands (a toolbar's Settings and
+Help) are each clicked. The same goes for a page's views: a view laid out like its page with other content is
+skipped, and discovery no longer keeps one (a table sorted by each column was a view per column), so the next
+discovery marks those as no longer found.
+
 A quick scan is compared only with earlier quick scans; standard and deep scans are compared with each other.
 Scans are compared only when the app's URL, the standard, the browser engine and the device (or none) match too.
 

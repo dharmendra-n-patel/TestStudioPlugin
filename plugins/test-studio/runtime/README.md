@@ -5,7 +5,8 @@ Shared by the plugin's `ts-auth`, `ts-discover`, `ts-scan` and `ts-audit` skills
 
 - `scripts/`: the browser scripts, run as their own Node processes. `playwright-discover.mjs` crawls,
   `a11y-scan.mjs` scans (with `a11y-checks.mjs`, and `audit-checks.mjs` for an audit), `click-steps.mjs` and
-  `settle.mjs` serve both, and `ts-auth.mjs` is the sign-in window. For the ts-audit skill, `engines.mjs` checks which
+  `settle.mjs` serve both, `layout.mjs` tells when a UI state is laid out like another with other content (a sorted
+  or paged table, another record's dialog), and `ts-auth.mjs` is the sign-in window. For the ts-audit skill, `engines.mjs` checks which
   browsers Playwright can start, and `windows.mjs` keeps a visible browser window in front for NVDA (Windows only).
 - `lib/`: what the skills share.
   - `repo.mjs`: finding the repo, settings, setting up `.teststudio/`, route rules and the lock.

@@ -5,6 +5,7 @@
 import { chromium } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { settlePage, trackRequests } from './settle.mjs';
+import { layoutOf } from './layout.mjs';
 import { attrSelector, describeStep, destructiveName, looksDestructive, mayChangeData, replaySteps, runMarker } from './click-steps.mjs';
 
 function arg(name, fallback = undefined) {
@@ -594,7 +595,10 @@ async function runClick(page, consoleErrors, pending, job) {
     const seen = new Set(shown.map(c => c.key));
     return { landed, menu: (await clickables(page)).filter(c => !seen.has(c.key)) };
   }
-  if (await contentPrint(page) === before) return null;
+  // The same layout with other content (the table sorted or paged, a filter applied) is the page itself: the scan
+  // clicks that on the page.
+  const after = await contentPrint(page);
+  if (after === before || layoutOf(after) === layoutOf(before)) return null;
   return { landed, view: job.viewName ?? (job.step.label || job.step.text), result: await observe(page, consoleErrors) };
 }
 

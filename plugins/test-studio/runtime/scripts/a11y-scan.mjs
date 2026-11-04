@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { settlePage, trackRequests } from './settle.mjs';
+import { layoutOf } from './layout.mjs';
 import { changesData, describeStep, looksDestructive, mayChangeData, replaySteps, stepLocator } from './click-steps.mjs';
 import {
   INIT_SCRIPT, readLive, runAxe, runScannerChecks, textCheck, reflowCheck, drawOverlay, rectsFor, highlight, clearHighlight,
@@ -124,6 +125,15 @@ async function open(url) {
 const snapshot = () => page.ariaSnapshot({ mode: 'ai' }).catch(() => page.locator('body').ariaSnapshot().catch(() => ''));
 // Tells UI states apart, ignoring refs and states a click flips without changing what's on screen.
 const fingerprint = snap => createHash('sha1').update(snap.replace(/ \[(ref=[^\]]+|active|focused|checked(=[a-z]+)?|pressed(=[a-z]+)?|expanded|selected|cursor=[a-z]+)\]/g, '')).digest('hex');
+// States of one layout (layout.mjs) checked on a page and its views together: the page as loaded and one more, or two
+// reached by clicks. A repeated control is clicked twice there, in every state and view together.
+const MAX_SAME_LAYOUT = 2, MAX_GROUP_CLICKS = 2;
+const pageMemory = new Map(); // page path → { layouts, groupClicks }
+const memoryOf = path => {
+  const key = path.split('?')[0].toLowerCase();
+  if (!pageMemory.has(key)) pageMemory.set(key, { layouts: new Map(), groupClicks: new Map() });
+  return pageMemory.get(key);
+};
 const showsSomething = () => page.evaluate(() => {
   const banner = document.getElementById('blazor-error-ui');
   return !!(document.body?.innerText || '').replace(banner?.innerText ?? '', '').trim();
@@ -136,11 +146,35 @@ const candidates = () => page.evaluate(() => {
     'summary, a[href], [role=button], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=switch], ' +
     '[role=checkbox], [role=radio], [role=combobox], [aria-expanded], [aria-haspopup], [onclick]';
   const counts = new Map(), out = [];
-  // One row stands for its table or list: the same control on every row opens the same kind of state, and clicking
-  // each would spend the page's click budget on repeats. In a table, grid or listbox the rows are records, so a row
-  // (an option) is clicked once and a control in a row once per place in it, whatever its name: "Edit Blue shirt" and
-  // "Edit Red hat" are one control. In a plain list the items may be different commands, so its key keeps the name.
-  const boxes = new Map(), rowSeen = new Set();
+  // Rows stand for their table or list: the same control on every row opens the same kind of state, and clicking
+  // each would spend the page's time on repeats. In a table, grid or listbox the rows are records, so a row (an option)
+  // and a control in a row are one control per place in it, whatever its name: "Edit Blue shirt" and "Edit Red hat" are
+  // one control, in the group the crawl clicks twice. In a plain list the items may be different commands, so its key
+  // keeps the name.
+  const boxes = new Map(), rowSeen = new Map();
+  const { cssPath } = window.__ts;
+  // Anything else repeated: an item whose parent holds 3 or more of its kind (same tag and class), such as a card, a
+  // list item or a pager's button. The same control in each is one group when the items are records or pages, not
+  // different commands: they hold text besides their controls, or the names are page numbers or share their first word
+  // ("Edit Record 1", "Edit Record 2"). A toolbar's Save, Export and Print stay three controls.
+  const kin = (a, b) => a.tagName === b.tagName && a.getAttribute('class') === b.getAttribute('class');
+  const repeatedItem = e => {
+    for (let r = e, d = 0; r?.parentElement && r !== document.body && d < 8; r = r.parentElement, d++) {
+      let n = 0;
+      for (const s of r.parentElement.children) if (kin(s, r) && ++n >= 3) return r;
+    }
+    return null;
+  };
+  const extraText = new Map(); // item → whether it holds text besides its controls'
+  const holdsText = item => {
+    if (!extraText.has(item)) {
+      let text = item.innerText || '';
+      for (const c of item.querySelectorAll(sel)) text = text.replace(c.innerText || '', '');
+      extraText.set(item, /\w/.test(text));
+    }
+    return extraText.get(item);
+  };
+  const members = new Map(); // generic group → its candidates, decided after the loop
   let i = 0;
   for (const e of document.querySelectorAll(sel)) {
     if (e.closest('[aria-hidden="true"], [inert]') || e.disabled || e.getAttribute('aria-disabled') === 'true') continue;
@@ -162,13 +196,26 @@ const candidates = () => page.evaluate(() => {
     const row = e.closest('tr, [role=row], li, [role=listitem], [role=option]');
     const records = row?.closest('table, [role=grid], [role=table], [role=treegrid], [role=listbox]');
     const box = records || row?.closest('ul, ol, [role=list]');
+    let group = null, item = null;
     if (box) {
       if (!boxes.has(box)) boxes.set(box, boxes.size);
       // A header row's controls (sort buttons) are its own, not the records'.
-      const place = e === row ? 'row' : (row.closest('thead') || row.querySelector('th, [role=columnheader]') ? 'head ' : '') + Array.from(row.querySelectorAll(sel)).indexOf(e);
+      const head = !!(row.closest('thead') || row.querySelector('th, [role=columnheader]'));
+      const place = e === row ? 'row' : (head ? 'head ' : '') + Array.from(row.querySelectorAll(sel)).indexOf(e);
       const rowKey = boxes.get(box) + '|' + role + '|' + (records ? place : name);
-      if (rowSeen.has(rowKey)) continue;
-      rowSeen.add(rowKey);
+      // Two rows of a table here, as the crawl clicks two; a plain list's same-named control once, as before.
+      const seen = rowSeen.get(rowKey) || 0;
+      if (seen >= (records && !head ? 2 : 1)) continue;
+      rowSeen.set(rowKey, seen + 1);
+      if (records && !head) group = 'records ' + cssPath(records, true, true) + '|' + role + '|' + place;
+    }
+    if (!group && (item = repeatedItem(e))) {
+      // Where the control sits in its item, so the same control in every item has the same place.
+      let place = '';
+      for (let n = e; n !== item; n = n.parentElement) place = n.tagName + '/' + place;
+      const words = name.split(' ');
+      const kind = /^\d+$/.test(name) ? '#' : words.length > 1 ? words[0].toLowerCase() : name;
+      group = 'items ' + cssPath(item.parentElement, true, true) + '|' + item.tagName + '|' + place + '|' + role + '|' + kind;
     }
     // A search form's button only shows results: a form with role=search, inside <search>, or sent with an explicit GET.
     const searchForm = f => !!f && (f.getAttribute('role') === 'search' || !!f.closest('search, [role=search]') || (f.getAttribute('method') || '').toLowerCase() === 'get');
@@ -176,8 +223,22 @@ const candidates = () => page.evaluate(() => {
     const base = role + '|' + name, n = counts.get(base) || 0;
     counts.set(base, n + 1);
     e.setAttribute('data-ts-i', String(i));
-    out.push({ i: i++, key: base + '|' + n, role, name, submit,
-      layout: !!e.closest('header, nav, footer, [role=banner], [role=navigation], [role=contentinfo]') });
+    const c = { i: i++, key: base + '|' + n, role, name, submit, group,
+      layout: !!e.closest('header, nav, footer, [role=banner], [role=navigation], [role=contentinfo]') };
+    // The current page of a pager shows nothing new.
+    c.current = !!e.closest('[aria-current]:not([aria-current=false])');
+    out.push(c);
+    if (item) members.set(group, [...(members.get(group) || []), { c, item }]);
+  }
+  // A generic group is repeats when it has 2 or more members and its items hold text besides their controls, or its
+  // names are page numbers or share a first word; otherwise its members are separate controls. Of repeats, the first
+  // two that aren't the current page are kept.
+  for (const [group, list] of members) {
+    const kind = group.slice(group.lastIndexOf('|') + 1);
+    const repeats = list.length >= 2 && (list.some(m => holdsText(m.item)) || kind === '#' || list.some(m => m.c.name.includes(' ')) || list.every(m => m.c.name === list[0].c.name));
+    if (!repeats) { for (const m of list) m.c.group = null; continue; }
+    let kept = 0;
+    for (const m of list) if (m.c.current || kept++ >= 2) out.splice(out.indexOf(m.c), 1);
   }
   return out;
 }).catch(() => []);
@@ -483,6 +544,13 @@ async function scanPage(target) {
   const initialSnap = await snapshot();
   const initialPrint = fingerprint(initialSnap);
   const prints = new Set([initialPrint]);
+  const { layouts, groupClicks } = memoryOf(target.path);
+  // A view laid out like two states of its page already checked (the table sorted by another column, as discovery
+  // found it before it knew better) is the page with other content.
+  const initialLayout = layoutOf(initialSnap);
+  if (target.view && (layouts.get(initialLayout) || 0) >= MAX_SAME_LAYOUT) { skip(`${where}: laid out like ${target.path} as already checked, with other content; not checked again`); return; }
+  layouts.set(initialLayout, (layouts.get(initialLayout) || 0) + 1);
+  let sameLayout = 0, sameLayoutExample = null;
   const loaded = await capture(where, target.title || await page.title(), target.view ? target.steps.clicks.map(describeStep) : [], page.url(), initialSnap);
   if (viewFocus) await addFindings(loaded, [{ id: 'ts-focus-lost', review: false, target: viewFocus.sel, html: viewFocus.html,
     summary: `After ${describeStep(opener).replace(/^Click/, 'clicking')}, the page showed “${target.view}” and focus went to the page itself.` }]);
@@ -506,7 +574,16 @@ async function scanPage(target) {
   let dirty = checks.keyboard || checks.uiCheck || audit;
   const initial = await candidates();
   const initialKeys = new Set(initial.map(c => c.key));
-  const queue = initial.filter(clickable(where)).map(c => [c]);
+  // A repeated control (a row's Edit, a pager's page numbers, a card's button) is clicked twice a page, in every state
+  // and view together: page 2 of a table brings new rows whose Edit is the one already clicked.
+  const firstClicks = c => {
+    if (!c.group) return true;
+    const n = groupClicks.get(c.group) || 0;
+    if (n >= MAX_GROUP_CLICKS) return false;
+    groupClicks.set(c.group, n + 1);
+    return true;
+  };
+  const queue = initial.filter(clickable(where)).filter(firstClicks).map(c => [c]);
   if (audit && queue.length) loaded.checked.push('status-messages');
 
   while (queue.length && !stopRequested) {
@@ -545,6 +622,11 @@ async function scanPage(target) {
     if (prints.has(print)) { dirty = print !== initialPrint; continue; } // a state this page already reached
     prints.add(print);
     dirty = true;
+    // The same layout with other content (the next page of records, another record's dialog): not checked again, nor
+    // what it holds clicked through.
+    const shape = layoutOf(snap);
+    if ((layouts.get(shape) || 0) >= MAX_SAME_LAYOUT) { sameLayout++; sameLayoutExample ??= steps.join(' › '); continue; }
+    layouts.set(shape, (layouts.get(shape) || 0) + 1);
     const events = (await readLive(page)).map(l => ({ type: 'live', text: l.text, detail: l.politeness }));
     const navigated = landed.split('?')[0].toLowerCase() !== target.path.split('?')[0].toLowerCase();
     const dialog = !navigated && /^\s*- (dialog|alertdialog)\b/m.test(snap);
@@ -567,7 +649,7 @@ async function scanPage(target) {
       // Never the same control twice in one path: a dialog's Close then its opener again is a loop, not a new state, and
       // a page that changes a little each time (a closed dialog left in the DOM) would otherwise run to MAX_DEPTH.
       for (const next of (await candidates()).filter(c => !initialKeys.has(c.key)).filter(clickable(where)))
-        if (!path.some(p => p.role === next.role && p.name === next.name)) queue.push([...path, next]);
+        if (!path.some(p => p.role === next.role && p.name === next.name) && firstClicks(next)) queue.push([...path, next]);
     // After queueing what's inside it: the check presses Escape, which may close the dialog.
     if (dialog && checks.keyboard) {
       if (audit) report('dialog check');
@@ -578,6 +660,7 @@ async function scanPage(target) {
       }
     }
   }
+  if (sameLayout) skip(`${where}: ${sameLayout} more UI state${sameLayout > 1 ? 's' : ''} laid out like ones already checked (other records or pages) ${sameLayout > 1 ? 'weren\'t' : 'wasn\'t'} checked, such as after ${sameLayoutExample.replace(/^Click/, 'clicking')}`);
 }
 
 let exitCode = 0;
