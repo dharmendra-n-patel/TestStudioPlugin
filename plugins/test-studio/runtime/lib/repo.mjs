@@ -1,7 +1,8 @@
 // What every ts-* skill needs about the repo: finding it, its settings, setting up .teststudio/, route rules, the lock
 // and whether the app answers.
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { failActive } from './progress.mjs';
 
 export const FOLDER = '.teststudio';
@@ -101,11 +102,24 @@ export function keepsRoute(settings, path) {
 
 /**
  * One job per repo: .lock holds the job's process id and is removed when that process exits. One left behind by a
- * process that's gone (a crash) is taken over.
+ * process that's gone (a crash) is taken over, as is one whose id the system has since given to another program
+ * (Windows reuses ids soon: a killed job's went to a Chrome process). When the program can't be told, it's held.
  */
 export function lockRepo(repo) {
   const file = join(repo, FOLDER, '.lock');
-  const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  const node = basename(process.execPath).replace(/\.exe$/i, '').toLowerCase();
+  const program = pid => {
+    const r = process.platform === 'win32'
+      ? spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 10_000 })
+      : spawnSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 10_000 });
+    const name = process.platform === 'win32' ? /^"([^"]+)"/.exec(r.stdout ?? '')?.[1] : (r.stdout ?? '').trim();
+    return name ? basename(name).replace(/\.exe$/i, '').toLowerCase() : null;
+  };
+  const alive = pid => {
+    try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
+    const name = program(pid);
+    return name === null || name === node;
+  };
   for (let retry = false; ; retry = true) {
     try { writeFileSync(file, String(process.pid), { flag: 'wx' }); break; }
     catch (e) {

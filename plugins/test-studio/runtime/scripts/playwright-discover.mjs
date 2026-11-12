@@ -270,12 +270,13 @@ const dialogName = page => page.evaluate(() => {
   return (d.getAttribute('aria-label') || byId || d.querySelector('h1, h2, h3, h4, legend')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
 }).catch(() => '');
 // What can be clicked on screen now, page-wide: links by their href and the rest by tag or role and text. Compared before
-// and after a toggle's click, the difference is what the toggle showed (a menu's items).
+// and after a toggle's click, the difference is what the toggle showed (a menu's items). A listbox's options are values
+// to pick (a picker's records), not views, so they're left out.
 const clickables = page => page.evaluate(() => {
   const norm = s => (s || '').replace(/\s+/g, ' ').trim();
   const out = [];
   for (const e of document.querySelectorAll('a[href], button, [role=button], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]')) {
-    if (!e.checkVisibility() || e.closest('[aria-hidden="true"], [inert]') || e.hasAttribute('disabled')) continue;
+    if (!e.checkVisibility() || e.closest('[aria-hidden="true"], [inert], [role=listbox], [role=option]') || e.hasAttribute('disabled')) continue;
     const text = norm((e.innerText || '').split('\n').find(l => l.trim()) || e.getAttribute('aria-label')).slice(0, 60);
     const label = norm(e.getAttribute('aria-label')) || text;
     if (e.matches('a[href]')) {
@@ -329,7 +330,7 @@ async function observe(page, consoleErrors) {
       const controls = 'a[href], button, input, select, textarea, label, summary, [role=button], [role=link], [role=checkbox], [role=switch], [role=menuitem], [role=tab], [contenteditable]';
       const out = [], groups = new Set();
       const add = (e, css, group) => {
-        if (!visible(e) || e.closest('[aria-hidden="true"], [inert], [aria-haspopup], [aria-expanded]') || e.hasAttribute('disabled')) return;
+        if (!visible(e) || e.closest('[aria-hidden="true"], [inert], [aria-haspopup], [aria-expanded], [role=listbox], [role=option]') || e.hasAttribute('disabled')) return;
         if (inPager(e)) return;
         if (group && groups.has(group)) return;
         const text = norm((e.innerText || '').split('\n').find(l => l.trim())).slice(0, 50);
@@ -359,7 +360,8 @@ async function observe(page, consoleErrors) {
       const norm = s => (s || '').replace(/\s+/g, ' ').trim();
       const out = [], seen = new Set();
       for (const e of document.querySelectorAll('button, [role=button], a')) {
-        if (!e.matches('[aria-haspopup]:not([aria-haspopup=false]):not([aria-haspopup=listbox]):not([aria-haspopup=tree]):not([aria-haspopup=grid]), [aria-expanded=false]')) continue;
+        if (!e.matches('[aria-haspopup]:not([aria-haspopup=false]):not([aria-haspopup=listbox]):not([aria-haspopup=tree]):not([aria-haspopup=grid]), [aria-expanded=false]')
+          || e.matches('[role=combobox]')) continue;
         if (!e.checkVisibility() || e.closest('[aria-hidden="true"], [inert]') || e.hasAttribute('disabled') || inPager(e)) continue;
         const text = norm((e.innerText || '').split('\n').find(l => l.trim())).slice(0, 50);
         const label = norm(e.getAttribute('aria-label')) || text;
