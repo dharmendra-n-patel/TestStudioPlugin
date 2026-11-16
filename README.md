@@ -154,6 +154,7 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 | "Audit /projects/5", "full audit of the app" | Scans in every setup the machine supports (desktop Chrome or Edge, Firefox, WebKit, iPhone, iPad and Android emulation), with the audit's extra checks, and reports all 55 WCAG 2.2 A and AA criteria. Setups whose browser isn't installed are listed as not run. |
 | "Audit /projects/5 on a Pixel 7" | The audit in that one device only, instead of every setup. |
 | "Audit /projects/5 with NVDA" | The same, with NVDA listening to the desktop setup in a visible window (Windows, NVDA installed). Keep off the keyboard and mouse until it's done; the report has what NVDA said. |
+| "Make the summary for the director" | Writes the one-page summary of issues by severity from the latest full audit (see below). |
 | "What's still open?", "what's open on the iPhone?" | Lists open issues from the master list, across every scan and audit. |
 | "Rescan the open issues" | Scans only the pages with open issues (`--pending`), in the app's browser or the device named. |
 | "Re-audit the open issues" | The same in every audit setup that has open issues. |
@@ -169,6 +170,18 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 
 Marks don't count as failures, and the report lists them with their reason. Commit `.teststudio/marks/` so they're
 reviewed and apply to everyone's scans.
+
+### The director's summary
+
+Each full audit (not one page, `--pending`, `--device`, or a stopped audit) also writes
+`.teststudio/audits/<id>/accessibility-summary-<app>-<date>.html`: one self-contained page to send to a director. It
+shows only how many WCAG issues the audit found at each severity (axe-core's critical, serious, moderate and minor),
+with the app, its owner, the date and the setups. An issue is one problem on one element, counted once however many
+pages and setups it was found in. Marked issues aren't counted; best-practice issues and findings to review are
+mentioned in one line, not counted. Set `appName` and `owner` in `teststudio.json` for the page's heading.
+
+The counts come from automated checks only. Many WCAG criteria need a person, so 0 issues isn't a pass, and the page
+makes no conformance claim.
 
 ### Likely false positives
 
@@ -230,6 +243,8 @@ Scans are compared only when the app's URL, the standard, the browser engine and
 | `browser` | `"chrome"` | `"msedge"` uses Edge. Scans also run in `"firefox"` or `"webkit"`, without the keyboard checks and the accessibility tree; discovery and sign-in need Chrome or Edge. |
 | `allowDataChanges` | `false` | Lets scans click controls that change data (Save, Submit and the like), and discovery send one marked message in a chat box, which it deletes afterwards. Only on a localhost URL. Controls that look destructive (Delete, Remove) are never clicked, either way. |
 | `checks` | all `true` | `crawl` (clicking through controls), `keyboard` (Tab order and focus), `uiCheck` (zoom, reflow, text spacing), `tree` (saving the accessibility tree). |
+| `appName` | the URL's host | The app's name on the director's summary. |
+| `owner` | none | The team or person on the director's summary. |
 
 ### Running the scripts yourself
 
@@ -257,6 +272,10 @@ node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--
 ```
 
 ```bash
+node plugins/test-studio/skills/ts-audit/scripts/status-report.mjs --repo=<repo>
+```
+
+```bash
 node plugins/test-studio/skills/ts-scan/scripts/issues.mjs --repo=<repo> [--status=pending|open|reopened|no-longer-found|marked|all] [--page=<text>] [--setup=<text>]
 ```
 
@@ -272,13 +291,14 @@ node plugins/test-studio/skills/ts-scan/scripts/issues.mjs --repo=<repo> [--stat
   problem. `--page=<text>` keeps the states whose page contains the text.
 - `review.mjs` records a likely false positive for the latest scan (or `--scan=<id>`) and rewrites its report:
   `--rule`, `--target`, `--reason` and `--source=<file:line>`. `--withdraw` takes one back, and `--list` shows them.
+- `status-report.mjs` writes the director's summary again from the latest full audit.
 - Ctrl+C stops a scan or discovery after the current page and keeps what it has so far.
 - In a pipeline, set `TS_SESSION_FILE` to a session file kept as a pipeline secret, outside the repo. Scans and
   discovery use it instead of a saved sign-in.
 
 The scan writes `.teststudio/skill-scans/<id>/` with `summary.json` (also printed on stdout), `report.html` and
 screenshots, and keeps the newest five scans. The audit writes `.teststudio/audits/<id>/` with `audit.json` (its
-summary is printed on stdout), `audit.html` and a folder per setup with that setup's `scan.json` and `report.html`,
+summary is printed on stdout), `audit.html`, the director's summary after a full audit, and a folder per setup with that setup's `scan.json` and `report.html`,
 and keeps the newest three audits. Both update the master list, `.teststudio/issues/issues.json` and `issues.html`,
 which `issues.mjs` also prints (open and found-again entries by default) as JSON. Its Firefox and WebKit setups, and any iPhone or iPad scan, need Playwright's own builds, a separate download:
 `node node_modules/playwright-core/cli.js install firefox webkit` in `plugins/test-studio/runtime`.

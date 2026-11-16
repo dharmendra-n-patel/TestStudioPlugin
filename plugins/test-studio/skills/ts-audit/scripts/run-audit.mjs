@@ -15,6 +15,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { combine, renderAudit } from './audit-report.mjs';
+import { writeStatusReport } from './status-report.mjs';
 import { nvdaPath, screenLocked, startListening, stopListening, spokenLines, transcript } from './nvda.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
@@ -182,7 +183,7 @@ await run(async () => {
   const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => readJson(join(marksDir, f))) : [];
   const audit = combine({
     header: { audit: id, appName: new URL(baseUrl).host, baseUrl, standard, device: device?.name ?? null, startedUtc: started.toISOString(), durationMs: Date.now() - started.getTime(),
-      signedIn: !!session, mode: allowDataChanges ? 'Data changes allowed' : 'Read-only', pages: scanTargets(allPages).map(p => p.view ? `${p.path} › ${p.view}` : p.path), pending, stopped },
+      signedIn: !!session, mode: allowDataChanges ? 'Data changes allowed' : 'Read-only', pages: scanTargets(allPages).map(p => p.view ? `${p.path} › ${p.view}` : p.path), pending, onePage: !!arg('page'), stopped },
     runs, skipped, marks, allowDataChanges,
     nvda: { listened: !nvdaReason, reason: nvdaReason, transcript: said },
   });
@@ -198,10 +199,12 @@ await run(async () => {
   writeJson(join(auditDir, 'audit.json'), audit);
   writeFileSync(join(auditDir, 'audit.html'), renderAudit(audit));
   for (const d of readdirSync(auditsDir).sort().reverse().slice(KEEP)) rmSync(join(auditsDir, d), { recursive: true, force: true });
+  // The director's summary, from a full audit only.
+  const statusReport = !pending && !device && !arg('page') && !stopped ? writeStatusReport(repo) : null;
 
   // The summary Claude reads: counts, each criterion's status, and the issues with where they were found.
   const summary = {
-    audit: id, folder: relative(repo, auditDir), report: join(auditDir, 'audit.html'), baseUrl, standard, device: audit.device, signedIn: !!session, mode: audit.mode, stopped,
+    audit: id, folder: relative(repo, auditDir), report: join(auditDir, 'audit.html'), statusReport, baseUrl, standard, device: audit.device, signedIn: !!session, mode: audit.mode, stopped,
     pages: audit.pages,
     setups: audit.setups.map(s => s.ran ? { setup: s.label, ran: true, states: s.states, failing: s.failing, toReview: s.toReview, report: join(auditDir, s.report) } : { setup: s.label, ran: false, reason: s.reason }),
     counts: audit.counts,

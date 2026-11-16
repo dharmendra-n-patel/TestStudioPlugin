@@ -1,6 +1,6 @@
 ---
 name: ts-audit
-description: Audit a web app's pages against every WCAG 2.2 A and AA criterion with what this machine can test (Chrome, Edge, Playwright's Firefox and WebKit, phone and tablet emulation, and NVDA if asked), and say per criterion what failed, what a person must check, and what couldn't be tested here. Use when the user asks for a full audit, a WCAG audit, an audit across browsers or devices, or a criterion-by-criterion result, in a repo with a .teststudio/ folder. For a quick scan or a comparison with the last scan, use the ts-scan skill.
+description: Audit a web app's pages against every WCAG 2.2 A and AA criterion with what this machine can test (Chrome, Edge, Playwright's Firefox and WebKit, phone and tablet emulation, and NVDA if asked), and say per criterion what failed, what a person must check, and what couldn't be tested here; and write the one-page summary of issues by severity that teams send to their director. Use when the user asks for a full audit, a WCAG audit, an audit across browsers or devices, a criterion-by-criterion result, or a summary or status report for a director or manager, in a repo with a .teststudio/ folder. For a quick scan or a comparison with the last scan, use the ts-scan skill.
 ---
 
 # ts-audit
@@ -86,7 +86,21 @@ explain it and help fix it.
    - What to review, and what NVDA's transcript shows when it listened.
    - The criteria that need a person, grouped (media, content, consistency, input), and what's not tested here.
    - Where the report is (`report`): `audit.html`, with each setup's own report linked from it.
+   - After a full audit, where the director's summary is (`statusReport`, step 6).
    - Then offer to fix issues (the ts-scan skill's step 6), and to rescan the pages involved.
+6. **The director's summary**: `accessibility-summary-<app>-<date>.html` beside the latest full audit, one
+   self-contained page the team sends. It shows only how many WCAG issues were found at each severity (axe-core's
+   critical, serious, moderate, minor), with the app, owner, date and setups. An issue is one rule on one element,
+   counted once across pages and setups; best-practice issues and findings to review get one line, not counted; marked
+   issues aren't counted. A full audit writes it; `--page`, `--pending`, `--device` and a stopped audit don't, and the
+   page always comes from the latest full one. To write it again (after `appName` or `owner` changed in
+   teststudio.json):
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/scripts/status-report.mjs" --repo=<repo root>
+   ```
+
+   Exit code 2 means there's no full audit yet: offer to run one. Zero issues is still not a pass: say so.
 
 ## Files
 
@@ -97,6 +111,7 @@ explain it and help fix it.
   `custom-rules.json` (`source: "audit"`).
 - `scripts/audit-report.mjs`: one status per criterion, the issues merged across setups, and `audit.html`.
 - `coverage.json`: for each criterion, what the checks cover and what a person checks.
+- `scripts/status-report.mjs`: the director's summary, issues by severity from the latest full audit.
 - `scripts/nvda.mjs`: starting NVDA with its speech log, reading it back, and grouping it by the scan's steps.
 - Output: `.teststudio/audits/<id>/`, local and never committed, the newest three kept. Each setup's results also go
   to the master list, `.teststudio/issues/` (the ts-scan skill's `issues.mjs`).
