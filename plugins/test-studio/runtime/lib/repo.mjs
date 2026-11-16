@@ -133,10 +133,17 @@ export function lockRepo(repo) {
   process.on('exit', () => { try { if (readFileSync(file, 'utf8').trim() === String(process.pid)) unlinkSync(file); } catch { } });
 }
 
-/** Throws a UserError (3) when the app doesn't answer within 10 seconds. */
+/**
+ * Throws a UserError (3) when the app doesn't answer within 10 seconds. A certificate Node rejects counts as answering:
+ * the browser does the real browsing with its own trust store (Node in system-CA mode rejects the trusted, self-signed
+ * ASP.NET dev certificate with DEPTH_ZERO_SELF_SIGNED_CERT).
+ */
 export async function ensureAnswering(baseUrl) {
   try { await fetch(baseUrl, { signal: AbortSignal.timeout(10_000), redirect: 'manual' }); }
-  catch { throw new UserError(3, `${baseUrl} isn't answering. Start the app, or fix baseUrl in .teststudio/teststudio.json.`); }
+  catch (e) {
+    if (/CERT|UNABLE_TO_|HOSTNAME_MISMATCH/.test(e.cause?.code ?? '')) return;
+    throw new UserError(3, `${baseUrl} isn't answering. Start the app, or fix baseUrl in .teststudio/teststudio.json.`);
+  }
 }
 
 /** "3 pages", "1 page". */
