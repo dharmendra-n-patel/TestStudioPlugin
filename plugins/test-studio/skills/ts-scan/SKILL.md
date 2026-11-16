@@ -115,8 +115,11 @@ it and help fix it.
    - The likely false positives, each with its reason, and ask the user to confirm or reject them (step 8).
    - Then offer to fix the rest.
 6. **Fixing**, when the user says yes:
-   - Find the source behind each issue from its `target` (a CSS path) and `html`. Search the repo's `.razor`,
-     `.cshtml`, `.html` and component files for the distinctive attributes or text.
+   - Find the source behind each issue from its `target` (a CSS path) and `html`. Search the repo's markup and
+     component files for the distinctive attributes or text: `.razor`, `.cshtml`, `.html`, `.jsx`, `.tsx`, `.vue`,
+     `.svelte`, Angular `.component.html`, and server templates such as `.php`, `.erb`, `.jinja`/`.j2`,
+     `.hbs`, `.ejs`, `.jsp`, `.twig` and `.mustache`. Styles behind an issue (contrast, focus, size) can be in
+     `.css`, `.scss` or `.less`.
    - Fix it in the source. Follow the rule's `helpUrl`, and keep to the project's components and conventions.
    - Group fixes for one shared component.
    - Afterwards, rescan only the pages involved (`--page`, or `--pending` for every page with open issues) and
