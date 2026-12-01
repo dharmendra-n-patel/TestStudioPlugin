@@ -42,7 +42,7 @@ element is a CSS path, so a change in the markup around it can close an entry an
 | Tool | Needed for | Install (Windows) |
 |---|---|---|
 | [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) | Everything | See its setup page. |
-| [Git](https://git-scm.com/downloads) | Installing and updating the plugin from Azure DevOps | `winget install --id Git.Git -e`. Git for Windows includes Git Credential Manager. |
+| [Git](https://git-scm.com/downloads) | Installing and updating the plugin from GitHub | `winget install --id Git.Git -e` |
 | [Node.js](https://nodejs.org/) 20 or later, with npm | Everything: the skills run Node scripts | `winget install --id OpenJS.NodeJS.LTS -e` |
 | Google Chrome or Microsoft Edge | Discovery, sign-in, scans, and the audit's desktop setup | `winget install --id Google.Chrome -e`. Edge comes with Windows. |
 | Playwright and axe-core | Everything | Installed by the plugin on first use (below). |
@@ -105,13 +105,16 @@ Windows PowerShell, which comes with Windows, and an unlocked screen.
 ## Install
 
 ```bash
-claude plugin marketplace add https://iuait.visualstudio.com/EA-NuGet/_git/TestStudioPlugin
+claude plugin marketplace add dharmendra-n-patel/TestStudioPlugin
 claude plugin install test-studio@test-studio
 ```
 
-This needs read access to the EA-NuGet project, and git signed in to Azure DevOps (Git Credential Manager does
-that on Windows). In a session, the same is `/plugin marketplace add <URL>` and then
-`/plugin install test-studio@test-studio`. New sessions pick the skills up.
+The plugin is on GitHub at <https://github.com/dharmendra-n-patel/TestStudioPlugin>. In a session, the same is
+`/plugin marketplace add dharmendra-n-patel/TestStudioPlugin` and then `/plugin install test-studio@test-studio`.
+New sessions pick the skills up.
+
+If you installed it from Azure DevOps before, remove that marketplace first with
+`claude plugin marketplace remove test-studio`, then add it from GitHub as above.
 
 To get a newer version:
 
@@ -330,4 +333,4 @@ changes. Check the result:
 claude plugin validate plugins/test-studio
 ```
 
-Commit and push to `main`; others get it with the update commands above.
+Commit and push to `main` on GitHub; others get it with the update commands above.
