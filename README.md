@@ -227,7 +227,10 @@ out like two already checked on the page, with other content (the next page of r
 isn't checked again; the scan's skipped list says how many there were. Different commands (a toolbar's Settings and
 Help) are each clicked. The same goes for a page's views: a view laid out like its page with other content is
 skipped, and discovery no longer keeps one (a table sorted by each column was a view per column), so the next
-discovery marks those as no longer found.
+discovery marks those as no longer found. Items of a long list clicked where they are (a chat history, a list of
+records, six or more alike) keep a view only when it's laid out unlike the views already kept from that list, and
+after five look-alikes in a row the rest of the list isn't clicked: a chat history of hundreds of chats gives a handful
+of views, not one per chat. Lists of different screens (a section menu) still keep a view each.
 
 A quick scan is compared only with earlier quick scans; standard and deep scans are compared with each other.
 Scans are compared only when the app's URL, the standard, the browser engine and the device (or none) match too.
