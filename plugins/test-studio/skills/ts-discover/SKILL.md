@@ -46,8 +46,6 @@ which is local to each developer and never committed. The ts-scan and ts-audit s
      with an expired sign-in, offer the ts-auth skill.
 4. **Report** from the JSON line on stdout:
    - Pages and views found, and how many are new or no longer found.
-   - `lookalikesSkipped`, when there are any: items of a long list (a chat history, a record list) whose view looked
-     like one already kept from that list, so they aren't views of their own. A few per list stand for the rest.
    - Broken links, when there are any.
    - Whether it ran signed in. If it ran signed out and the app needs sign-in, say only public pages were found.
    - Then offer to scan (the ts-scan skill).

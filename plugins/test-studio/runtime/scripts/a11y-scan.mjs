@@ -128,9 +128,6 @@ const fingerprint = snap => createHash('sha1').update(snap.replace(/ \[(ref=[^\]
 // States of one layout (layout.mjs) checked on a page and its views together: the page as loaded and one more, or two
 // reached by clicks. A repeated control is clicked twice there, in every state and view together.
 const MAX_SAME_LAYOUT = 2, MAX_GROUP_CLICKS = 2;
-// Items of one long list (a chat history of hundreds of chats) each show a state laid out like ones already checked:
-// after this many in a row, the list's other items aren't clicked on that page.
-const LOOKALIKES_TO_STOP = 5;
 const pageMemory = new Map(); // page path → { layouts, groupClicks }
 const memoryOf = path => {
   const key = path.split('?')[0].toLowerCase();
@@ -226,22 +223,7 @@ const candidates = () => page.evaluate(() => {
     const base = role + '|' + name, n = counts.get(base) || 0;
     counts.set(base, n + 1);
     e.setAttribute('data-ts-i', String(i));
-    // The long list it's one of (as discovery's listOf): the nearest item (it or an ancestor) whose parent holds six or
-    // more of its kind, such as a chat history's entries; the same control in each is one list. Not a header row. Its
-    // look-alikes stop being clicked (LOOKALIKES_TO_STOP).
-    let list = null;
-    for (let r = e, d = 0; r?.parentElement && r !== document.body && d < 8; r = r.parentElement, d++) {
-      let kinCount = 0;
-      for (const s of r.parentElement.children) if (kin(s, r)) kinCount++;
-      if (kinCount < 6) continue;
-      if (!r.closest('thead') && !r.querySelector('th, [role=columnheader]')) {
-        let at = '';
-        for (let x = e; x !== r; x = x.parentElement) at = x.tagName + '/' + at;
-        list = cssPath(r.parentElement, true, true) + '|' + r.tagName + '|' + at + role;
-      }
-      break;
-    }
-    const c = { i: i++, key: base + '|' + n, role, name, submit, group, list,
+    const c = { i: i++, key: base + '|' + n, role, name, submit, group,
       layout: !!e.closest('header, nav, footer, [role=banner], [role=navigation], [role=contentinfo]') };
     // The current page of a pager shows nothing new.
     c.current = !!e.closest('[aria-current]:not([aria-current=false])');
@@ -569,14 +551,6 @@ async function scanPage(target) {
   if (target.view && (layouts.get(initialLayout) || 0) >= MAX_SAME_LAYOUT) { skip(`${where}: laid out like ${target.path} as already checked, with other content; not checked again`); return; }
   layouts.set(initialLayout, (layouts.get(initialLayout) || 0) + 1);
   let sameLayout = 0, sameLayoutExample = null;
-  // Per long list, how many clicks in a row showed nothing new; and how many of its items weren't clicked for that.
-  const lookalikesInARow = new Map();
-  let lookalikesSkipped = 0;
-  // Said when the click-through ends, or stops early because the page can't be opened again.
-  const noteSkipped = () => {
-    if (sameLayout) skip(`${where}: ${sameLayout} more UI state${sameLayout > 1 ? 's' : ''} laid out like ones already checked (other records or pages) ${sameLayout > 1 ? 'weren\'t' : 'wasn\'t'} checked, such as after ${sameLayoutExample.replace(/^Click/, 'clicking')}`);
-    if (lookalikesSkipped) skip(`${where}: ${lookalikesSkipped} more item${lookalikesSkipped > 1 ? 's' : ''} of a long list (such as a chat history) ${lookalikesSkipped > 1 ? 'weren\'t' : 'wasn\'t'} clicked: the ${LOOKALIKES_TO_STOP} before showed only states like ones already checked`);
-  };
   const loaded = await capture(where, target.title || await page.title(), target.view ? target.steps.clicks.map(describeStep) : [], page.url(), initialSnap);
   if (viewFocus) await addFindings(loaded, [{ id: 'ts-focus-lost', review: false, target: viewFocus.sel, html: viewFocus.html,
     summary: `After ${describeStep(opener).replace(/^Click/, 'clicking')}, the page showed “${target.view}” and focus went to the page itself.` }]);
@@ -614,10 +588,8 @@ async function scanPage(target) {
 
   while (queue.length && !stopRequested) {
     const path = queue.shift();
-    const list = path.at(-1).list;
-    if (list && (lookalikesInARow.get(list) || 0) >= LOOKALIKES_TO_STOP) { lookalikesSkipped++; continue; }
     if (dirty || path.length > 1) {
-      if (await reach()) { noteSkipped(); return; }
+      if (await reach()) return;
       dirty = path.length > 1;
       if (!await replay(path.slice(0, -1))) continue;
     }
@@ -647,17 +619,14 @@ async function scanPage(target) {
 
     const snap = await snapshot();
     const print = fingerprint(snap);
-    const lookalike = () => { if (list) lookalikesInARow.set(list, (lookalikesInARow.get(list) || 0) + 1); };
-    // A state this page already reached; a click that changed nothing isn't a look-alike.
-    if (prints.has(print)) { dirty = print !== initialPrint; if (dirty) lookalike(); continue; }
+    if (prints.has(print)) { dirty = print !== initialPrint; continue; } // a state this page already reached
     prints.add(print);
     dirty = true;
     // The same layout with other content (the next page of records, another record's dialog): not checked again, nor
     // what it holds clicked through.
     const shape = layoutOf(snap);
-    if ((layouts.get(shape) || 0) >= MAX_SAME_LAYOUT) { sameLayout++; sameLayoutExample ??= steps.join(' › '); lookalike(); continue; }
+    if ((layouts.get(shape) || 0) >= MAX_SAME_LAYOUT) { sameLayout++; sameLayoutExample ??= steps.join(' › '); continue; }
     layouts.set(shape, (layouts.get(shape) || 0) + 1);
-    if (list) lookalikesInARow.set(list, 0);
     const events = (await readLive(page)).map(l => ({ type: 'live', text: l.text, detail: l.politeness }));
     const navigated = landed.split('?')[0].toLowerCase() !== target.path.split('?')[0].toLowerCase();
     const dialog = !navigated && /^\s*- (dialog|alertdialog)\b/m.test(snap);
@@ -691,7 +660,7 @@ async function scanPage(target) {
       }
     }
   }
-  noteSkipped();
+  if (sameLayout) skip(`${where}: ${sameLayout} more UI state${sameLayout > 1 ? 's' : ''} laid out like ones already checked (other records or pages) ${sameLayout > 1 ? 'weren\'t' : 'wasn\'t'} checked, such as after ${sameLayoutExample.replace(/^Click/, 'clicking')}`);
 }
 
 let exitCode = 0;

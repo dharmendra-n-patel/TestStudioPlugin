@@ -208,13 +208,6 @@ const resolvedLinks = new Set();
 // a page reached from another one): the start page and the clicks from there.
 const foundVia = new Map();
 const seenViews = new Set();
-// Repeated items of one list (a chat history, a record list) clicked where they are: each shows the same screen with
-// other content. Per list (route and container), the layouts of the views kept from it, and how many clicks in a row
-// showed one already kept. A view with a layout its list already has isn't kept; after LOOKALIKES_TO_STOP in a row,
-// the list's other items aren't clicked. Items whose views differ (a section nav) keep a view each.
-const LOOKALIKES_TO_STOP = 5;
-const listViews = new Map();
-let lookalikesSkipped = 0;
 // Pages where a step typed a message (with --allow-data-changes), cleaned up once the crawl ends.
 const sentFrom = new Set();
 const pathOf = url => new URL(url).pathname.replace(/\/+$/, '').toLowerCase();
@@ -281,26 +274,6 @@ const dialogName = page => page.evaluate(() => {
 // to pick (a picker's records), not views, so they're left out.
 const clickables = page => page.evaluate(() => {
   const norm = s => (s || '').replace(/\s+/g, ' ').trim();
-  // The repeated list an item is one of (as in observe): the nearest item (it or an ancestor) whose parent holds six or
-  // more of its kind (same tag and class), not a header row; keyed by where that parent is and where the item sits in
-  // the entry, so two lists alike in markup stay apart. Null for anything else.
-  const listOf = e => {
-    const kin = (a, b) => a.tagName === b.tagName && a.getAttribute('class') === b.getAttribute('class');
-    for (let r = e, d = 0; r?.parentElement && r !== document.body && d < 8; r = r.parentElement, d++) {
-      let kinCount = 0;
-      for (const s of r.parentElement.children) if (kin(s, r)) kinCount++;
-      if (kinCount < 6) continue;
-      if (r.closest('thead') || r.querySelector('th, [role=columnheader]')) return null;
-      let where = '', at = '';
-      for (let x = r.parentElement; x && x !== document.body; x = x.parentElement) {
-        if (x.id) { where = '#' + x.id + '>' + where; break; }
-        where = x.tagName + ':' + [...x.parentElement.children].filter(s => s.tagName === x.tagName).indexOf(x) + '>' + where;
-      }
-      for (let x = e; x !== r; x = x.parentElement) at = x.tagName + '/' + at;
-      return where + '|' + r.tagName + '|' + at + e.tagName;
-    }
-    return null;
-  };
   const out = [];
   for (const e of document.querySelectorAll('a[href], button, [role=button], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]')) {
     if (!e.checkVisibility() || e.closest('[aria-hidden="true"], [inert], [role=listbox], [role=option]') || e.hasAttribute('disabled')) continue;
@@ -310,13 +283,13 @@ const clickables = page => page.evaluate(() => {
       const raw = e.getAttribute('href');
       const links = Array.from(document.querySelectorAll('a[href]'));
       out.push({ key: 'a|' + raw + '|' + label, link: { href: e.href, raw, nth: links.filter(x => x.getAttribute('href') === raw).indexOf(e), blank: e.target === '_blank', text: label,
-        textNth: label ? links.filter(x => norm(x.textContent).toLowerCase().includes(label.toLowerCase())).indexOf(e) : -1, list: listOf(e) } });
+        textNth: label ? links.filter(x => norm(x.textContent).toLowerCase().includes(label.toLowerCase())).indexOf(e) : -1 } });
       continue;
     }
     if (!text) continue;
     const css = e.tagName === 'BUTTON' ? 'button' : `[role="${e.getAttribute('role')}"]`;
     const nth = Array.from(document.querySelectorAll(css)).filter(x => norm(x.textContent).toLowerCase().includes(text.toLowerCase())).indexOf(e);
-    if (nth >= 0) out.push({ key: css + '|' + text + '|' + nth, step: { css, text, nth, label }, toggle: e.matches('[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded]'), list: listOf(e) });
+    if (nth >= 0) out.push({ key: css + '|' + text + '|' + nth, step: { css, text, nth, label }, toggle: e.matches('[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded]') });
   }
   return out;
 }).catch(() => []);
@@ -331,24 +304,6 @@ async function observe(page, consoleErrors) {
           && !x.querySelector('table, [role=grid], [role=table], [role=treegrid]')) return true;
       return false;
     };
-    // The repeated list an item is one of (as in clickables, same key). Null for anything else.
-    const listOf = e => {
-      const kin = (a, b) => a.tagName === b.tagName && a.getAttribute('class') === b.getAttribute('class');
-      for (let r = e, d = 0; r?.parentElement && r !== document.body && d < 8; r = r.parentElement, d++) {
-        let kinCount = 0;
-        for (const s of r.parentElement.children) if (kin(s, r)) kinCount++;
-        if (kinCount < 6) continue;
-        if (r.closest('thead') || r.querySelector('th, [role=columnheader]')) return null;
-        let where = '', at = '';
-        for (let x = r.parentElement; x && x !== document.body; x = x.parentElement) {
-          if (x.id) { where = '#' + x.id + '>' + where; break; }
-          where = x.tagName + ':' + [...x.parentElement.children].filter(s => s.tagName === x.tagName).indexOf(x) + '>' + where;
-        }
-        for (let x = e; x !== r; x = x.parentElement) at = x.tagName + '/' + at;
-        return where + '|' + r.tagName + '|' + at + e.tagName;
-      }
-      return null;
-    };
     return {
     url: location.href,
     title: document.title || location.pathname || '/',
@@ -362,7 +317,7 @@ async function observe(page, consoleErrors) {
           textNth: label ? all.filter(x => (x.textContent || '').replace(/\s+/g, ' ').toLowerCase().includes(label)).indexOf(a) : -1,
           pager: inPager(a), visible: a.checkVisibility(),
           chrome: !!a.closest('header, footer, [role=banner], [role=contentinfo]') && !a.closest('main, [role=main]'),
-          text: (a.textContent || a.getAttribute('aria-label') || '').trim(), inTable: !!a.closest('table, [role=grid], [role=table], [role=treegrid]'), list: listOf(a) };
+          text: (a.textContent || a.getAttribute('aria-label') || '').trim(), inTable: !!a.closest('table, [role=grid], [role=table], [role=treegrid]') };
       })
       .filter(x => x.href)
       .slice(0, 250),
@@ -595,17 +550,15 @@ function addLink(link, here, hereKey, inScope = true) {
   const step = link.raw && link.visible !== false && !link.blank && !pager && link.nth >= 0 && clickSafe(label)
     ? (byText ? { css: 'a[href]', text: label, nth: link.textNth, label } : { css: attrSelector('a', 'href', link.raw), nth: link.nth, label })
     : null;
-  // Clicked where it is, a link of a repeated list shows a view look-alikes may follow (listViews).
-  const group = link.list ? `${routePattern(here.url)}|${link.list}` : null;
   if (!kept(link.href)) {
     // Outside includeRoutes: never opened. On an included page it may still be a placeholder whose click shows a view of
     // this page (a section nav with href="Sources"), so it's clicked where it is; where else it leads isn't kept. The app's
     // header and footer menus aren't sections of the page: discovering one page, they'd be clicked through one by one.
-    if (inScope && step && !link.chrome) enqueueClick({ url: here.url, clicks: here.clicks, step, group, key: `${hereKey}|${step.css}|${step.text ?? ''}|${step.nth}` });
+    if (inScope && step && !link.chrome) enqueueClick({ url: here.url, clicks: here.clicks, step, key: `${hereKey}|${step.css}|${step.text ?? ''}|${step.nth}` });
     return;
   }
   if (step) {
-    const source = { url: here.url, clicks: here.clicks, step, group, key: `${hereKey}|${step.css}|${step.text ?? ''}|${step.nth}`, retryOf: link.href };
+    const source = { url: here.url, clicks: here.clicks, step, key: `${hereKey}|${step.css}|${step.text ?? ''}|${step.nth}`, retryOf: link.href };
     const sources = linkSources.get(link.href) ?? [];
     if (sources.length < 5) linkSources.set(link.href, [...sources, source]);
     if (failedLinks.has(link.href)) enqueueClick(source);
@@ -647,9 +600,8 @@ async function runClick(page, consoleErrors, pending, job) {
   // The same layout with other content (the table sorted or paged, a filter applied) is the page itself: the scan
   // clicks that on the page.
   const after = await contentPrint(page);
-  const layout = layoutOf(after);
-  if (after === before || layout === layoutOf(before)) return null;
-  return { landed, view: job.viewName ?? (job.step.label || job.step.text), layout, result: await observe(page, consoleErrors) };
+  if (after === before || layoutOf(after) === layoutOf(before)) return null;
+  return { landed, view: job.viewName ?? (job.step.label || job.step.text), result: await observe(page, consoleErrors) };
 }
 
 // Deletes what discovery sent: on each page where a message was typed, the item showing this run's marker (a
@@ -722,23 +674,13 @@ function acceptClick(job, outcome) {
         const href = normalizeUrl(item.link.href);
         if (href && isSafeCrawlUrl(href) && !excluded(href)) addLink({ ...item.link, href, visible: true, pager: false }, here, hereKey);
       } else if (clickSafe(item.step.label) && !pagerName.test(item.step.label))
-        enqueueClick({ url: job.url, clicks: here.clicks, step: item.step, toggle: item.toggle, group: item.list ? `${routePattern(job.url)}|${item.list}` : null,
-          key: `${hereKey}|${item.step.css}|${item.step.text}` });
+        enqueueClick({ url: job.url, clicks: here.clicks, step: item.step, toggle: item.toggle, key: `${hereKey}|${item.step.css}|${item.step.text}` });
     }
     return;
   }
   if (outcome.view) {
     const key = routePattern(outcome.landed) + '#' + outcome.view.toLowerCase();
     if (seenViews.has(key)) return;
-    // A list item's view with a layout its list already has is a look-alike: not kept (dialogs included, compared by
-    // what was on screen behind them). Marked seen, so reaching it another way doesn't count it again.
-    if (job.group && outcome.layout) {
-      const list = listViews.get(job.group) ?? { layouts: new Set(), inARow: 0 };
-      listViews.set(job.group, list);
-      if (list.layouts.has(outcome.layout)) { seenViews.add(key); list.inARow++; lookalikesSkipped++; return; }
-      list.layouts.add(outcome.layout);
-      list.inARow = 0;
-    }
     seenViews.add(key);
     accept(outcome.landed, outcome.result, { here, steps, view: outcome.view, dialog: outcome.dialog });
     return;
@@ -775,9 +717,6 @@ async function worker() {
     const url = queue.shift();
     const job = url ? null : clickQueue.shift();
     if (job?.retryOf && resolvedLinks.has(job.retryOf)) continue; // an earlier click on this link worked
-    // A list whose last clicks only showed look-alikes: its other items aren't clicked. Not a link's retry: it finds a
-    // page whose address didn't load.
-    if (job?.group && !job.retryOf &&(listViews.get(job.group)?.inARow ?? 0) >= LOOKALIKES_TO_STOP) { lookalikesSkipped++; continue; }
     if (job) {
       active++;
       process.stderr.write(`TS_PROGRESS ${JSON.stringify({ url: `${job.url} › ${describeStep(job.step)}`, found: pages.length, visited: visited.size })}\n`);
@@ -870,7 +809,6 @@ try {
     looksSignedOut,
     brokenCount,
     broken,
-    lookalikesSkipped,
     cleanup: cleanup && { marker: runMarker, ...cleanup },
     pages
   }));
