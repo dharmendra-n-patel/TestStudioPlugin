@@ -50,14 +50,14 @@ explain it and help fix it.
    scan:
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path | --pending] [--nvda] [--device="iPhone 15"]
+   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path | --pending] [--nvda] [--device="iPhone 15"] [--area=Admin]
    ```
 
    - `--pending` when the user wants the open issues rechecked in every setup: each setup checks only the pages the
      master list (the ts-scan skill's step 9) has open issues on in that setup, and setups with none are listed as
      not run. Its criteria then cover only those pages: say so, and don't present it as a full audit.
 
-   - `--page` as in the ts-scan skill (without its leading slash).
+   - `--page` as in the ts-scan skill (without its leading slash), and `--area` as there.
    - `--device` when the user wants the audit on one phone or tablet: that Playwright device profile alone, at
      standard depth, instead of the seven setups. Names as in the ts-scan skill's `--device`. Criteria only a desktop
      checks (content on hover, zoom, reflow and text spacing) are then "Not tested here", and NVDA listens only when
@@ -74,7 +74,7 @@ explain it and help fix it.
      applicable".
    - `setups`: which ran and which didn't, with the reason. Mention every one that didn't.
    - `issues` and `review`: merged across setups, each with `criteria`, `pages`, `setups` and `screenshot` (the
-     first setup's, when one was taken; `audit.html` shows it too).
+     first setup's, when one was taken; the report shows it too).
    - `masterList`: what the audit changed in the master list (issues added, found again, no longer found, each with
      its setup), and `pendingSetups`, where open issues remain.
    - `nvda`: whether it listened, and steps it flagged (NVDA saying "unavailable": focus on a control that was just
@@ -85,15 +85,16 @@ explain it and help fix it.
    - Criteria with failures, each with its issues worth fixing first.
    - What to review, and what NVDA's transcript shows when it listened.
    - The criteria that need a person, grouped (media, content, consistency, input), and what's not tested here.
-   - Where the report is (`report`): `audit.html`, with each setup's own report linked from it.
+   - Where the report is (`report`): `<App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html`, with its counts of WCAG
+     issues by severity and each setup's own report linked from it.
    - After a full audit, where the director's summary is (`statusReport`, step 6).
    - Then offer to fix issues (the ts-scan skill's step 6), and to rescan the pages involved.
-6. **The director's summary**: `accessibility-summary-<app>-<date>.html` beside the latest full audit, one
+6. **The director's summary**: `accessibility-summary-<App>[-<Area>]-<YYYY-MM-DD>.html` beside the latest full audit, one
    self-contained page the team sends. It shows only how many WCAG issues were found at each severity (axe-core's
    critical, serious, moderate, minor), with the app, owner, date and setups. An issue is one rule on one element,
    counted once across pages and setups; best-practice issues and findings to review get one line, not counted; marked
    issues aren't counted. A full audit writes it; `--page`, `--pending`, `--device` and a stopped audit don't, and the
-   page always comes from the latest full one. To write it again (after `appName` or `owner` changed in
+   page always comes from the latest full one. To write it again (after `appName`, `area` or `owner` changed in
    teststudio.json):
 
    ```bash
@@ -109,7 +110,7 @@ explain it and help fix it.
   builds each setup's scan with the ts-scan skill's `assemble.mjs`, and writes the audit.
 - `runtime/scripts/audit-checks.mjs`: the checks only an audit runs. Their rules are in the ts-scan skill's
   `custom-rules.json` (`source: "audit"`).
-- `scripts/audit-report.mjs`: one status per criterion, the issues merged across setups, and `audit.html`.
+- `scripts/audit-report.mjs`: one status per criterion, the issues merged across setups, and the audit's HTML report.
 - `coverage.json`: for each criterion, what the checks cover and what a person checks.
 - `scripts/status-report.mjs`: the director's summary, issues by severity from the latest full audit.
 - `scripts/nvda.mjs`: starting NVDA with its speech log, reading it back, and grouping it by the scan's steps.

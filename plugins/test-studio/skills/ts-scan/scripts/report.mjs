@@ -82,12 +82,19 @@ export function render(scan, marks, dir, tool, likely = []) {
   return template().replace('/*DATA*/null', () => json);
 }
 
-/** Writes `outDir`/report.html from its scan.json, the repo's marks and the LLM's review.json, when there is one. */
+/**
+ * Writes the report into `outDir` from its scan.json, the repo's marks and the LLM's review.json, when there is one,
+ * and returns its path. The file is scan.json's reportFile (the naming standard's name), else report.html (an audit's
+ * setups, and scans from before the standard).
+ */
 export function writeReport(repo, outDir) {
   const read = file => JSON.parse(readFileSync(file, 'utf8'));
   const marksDir = join(repo, '.teststudio', 'marks');
   const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => read(join(marksDir, f))) : [];
   const reviewFile = join(outDir, 'review.json');
   const likely = existsSync(reviewFile) ? read(reviewFile).items ?? [] : [];
-  writeFileSync(join(outDir, 'report.html'), render(read(join(outDir, 'scan.json')), marks, outDir, 'Test Studio ts-scan skill', likely));
+  const scan = read(join(outDir, 'scan.json'));
+  const file = join(outDir, scan.reportFile ?? 'report.html');
+  writeFileSync(file, render(scan, marks, outDir, 'Test Studio ts-scan skill', likely));
+  return file;
 }

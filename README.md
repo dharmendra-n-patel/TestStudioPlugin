@@ -174,10 +174,23 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 Marks don't count as failures, and the report lists them with their reason. Commit `.teststudio/marks/` so they're
 reviewed and apply to everyone's scans.
 
+### Report names
+
+A scan's report and an audit's report are named for the app and the day the run started (local time), so a copied
+report says what it is: `<App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html`, for example
+`ChatAIU_AccessibilityScan_2026-12-03.html` or `ChatAIU-Admin_AccessibilityScan_2026-12-03.html`. The app is
+`appName` in `teststudio.json` (set it to the name in column B of the tracking spreadsheet), the area is `area` there
+or `--area=Admin` for one run, and spaces and characters a file name can't hold become hyphens. Each run keeps its
+own folder, so two runs on the same day don't overwrite each other. An audit's setup reports stay `report.html` in
+their setup's folder, and the master list stays `issues.html`.
+
+Both reports, and the director's summary, show the app and area in their heading (`ChatAIU · Admin`), and how many
+WCAG issues were found at each severity (critical, serious, moderate, minor).
+
 ### The director's summary
 
 Each full audit (not one page, `--pending`, `--device`, or a stopped audit) also writes
-`.teststudio/audits/<id>/accessibility-summary-<app>-<date>.html`: one self-contained page to send to a director. It
+`.teststudio/audits/<id>/accessibility-summary-<App>[-<Area>]-<YYYY-MM-DD>.html`: one self-contained page to send to a director. It
 shows only how many WCAG issues the audit found at each severity (axe-core's critical, serious, moderate and minor),
 with the app, its owner, the date and the setups. An issue is one problem on one element, counted once however many
 pages and setups it was found in. Marked issues aren't counted; best-practice issues and findings to review are
@@ -246,7 +259,8 @@ Scans are compared only when the app's URL, the standard, the browser engine and
 | `browser` | `"chrome"` | `"msedge"` uses Edge. Scans also run in `"firefox"` or `"webkit"`, without the keyboard checks and the accessibility tree; discovery and sign-in need Chrome or Edge. |
 | `allowDataChanges` | `false` | Lets scans click controls that change data (Save, Submit and the like), and discovery send one marked message in a chat box, which it deletes afterwards. Only on a localhost URL. Controls that look destructive (Delete, Remove) are never clicked, either way. |
 | `checks` | all `true` | `crawl` (clicking through controls), `keyboard` (Tab order and focus), `uiCheck` (zoom, reflow, text spacing), `tree` (saving the accessibility tree). |
-| `appName` | the URL's host | The app's name on the director's summary. |
+| `appName` | the URL's host | The app's name, as in column B of the tracking spreadsheet: in the reports' headings and file names, and on the director's summary. |
+| `area` | none | The part of the app this repo's runs cover (Bot, Admin, Online...), in the reports' headings and file names. `--area` overrides it for one run. |
 | `owner` | none | The team or person on the director's summary. |
 
 ### Running the scripts yourself
@@ -255,7 +269,7 @@ The skills run Node scripts, which also work on their own, in a terminal or a pi
 (an installed plugin has the same files under Claude Code's plugin folder):
 
 ```bash
-node plugins/test-studio/skills/ts-discover/scripts/discover.mjs --repo=<repo> --url=http://localhost:5000
+node plugins/test-studio/skills/ts-discover/scripts/discover.mjs --repo=<repo> --url=http://localhost:5000 [--browser=chrome|msedge]
 ```
 
 ```bash
@@ -263,7 +277,7 @@ node plugins/test-studio/skills/ts-auth/scripts/sign-in.mjs --repo=<repo> [--sta
 ```
 
 ```bash
-node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--page=projects/5 | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"]
+node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--page=projects/5 | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"] [--area=Admin]
 ```
 
 ```bash
@@ -271,7 +285,7 @@ node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<r
 ```
 
 ```bash
-node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--page=projects/5 | --pending] [--nvda] [--device="Pixel 7"]
+node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--page=projects/5 | --pending] [--nvda] [--device="Pixel 7"] [--area=Admin]
 ```
 
 ```bash
@@ -282,7 +296,8 @@ node plugins/test-studio/skills/ts-audit/scripts/status-report.mjs --repo=<repo>
 node plugins/test-studio/skills/ts-scan/scripts/issues.mjs --repo=<repo> [--status=pending|open|reopened|no-longer-found|marked|all] [--page=<text>] [--setup=<text>]
 ```
 
-- `--url` is needed only to set up a repo that has no `.teststudio/` yet.
+- `--url` is needed only to set up a repo that has no `.teststudio/` yet. `--browser` picks that repo's browser at
+  setup, `chrome` (the default) or `msedge`; afterwards, change `browser` in `teststudio.json`.
 - `--device` takes a Playwright device profile name, in any case; an unknown name lists the close ones. A device scan
   skips the UI check, and in WebKit (iPhones, iPads) the keyboard checks and the accessibility tree.
 - Give `--page` without its leading slash. Git Bash on Windows turns an argument that starts with `/` into a
@@ -299,9 +314,9 @@ node plugins/test-studio/skills/ts-scan/scripts/issues.mjs --repo=<repo> [--stat
 - In a pipeline, set `TS_SESSION_FILE` to a session file kept as a pipeline secret, outside the repo. Scans and
   discovery use it instead of a saved sign-in.
 
-The scan writes `.teststudio/skill-scans/<id>/` with `summary.json` (also printed on stdout), `report.html` and
+The scan writes `.teststudio/skill-scans/<id>/` with `summary.json` (also printed on stdout), the report (see Report names) and
 screenshots, and keeps the newest five scans. The audit writes `.teststudio/audits/<id>/` with `audit.json` (its
-summary is printed on stdout), `audit.html`, the director's summary after a full audit, and a folder per setup with that setup's `scan.json` and `report.html`,
+summary is printed on stdout), the report, the director's summary after a full audit, and a folder per setup with that setup's `scan.json` and `report.html`,
 and keeps the newest three audits. Both update the master list, `.teststudio/issues/issues.json` and `issues.html`,
 which `issues.mjs` also prints (open and found-again entries by default) as JSON. Its Firefox and WebKit setups, and any iPhone or iPad scan, need Playwright's own builds, a separate download:
 `node node_modules/playwright-core/cli.js install firefox webkit` in `plugins/test-studio/runtime`.

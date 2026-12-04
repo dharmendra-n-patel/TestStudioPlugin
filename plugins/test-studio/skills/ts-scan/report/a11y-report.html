@@ -230,10 +230,11 @@
   const failing21 = failing; // the criteria are the chosen standard's only
   const minutes = S.durationMs / 60000;
 
-  document.title = `Accessibility report: ${S.appName}`;
+  const appTitle = S.area ? `${S.appName} · ${S.area}` : S.appName;
+  document.title = `Accessibility report: ${appTitle}`;
   document.getElementById('mast').innerHTML = `
     <span class="eyebrow">Accessibility report</span>
-    <h1>${esc(S.appName)}</h1>
+    <h1>${esc(appTitle)}</h1>
     ${D.unreviewed ? `<p class="sub">Local scan of ${esc(S.baseUrl)}, no reviewer verdicts</p>` : ''}
     <dl class="meta">
       <div><dt>Site</dt><dd>${esc(S.baseUrl)}</dd></div>

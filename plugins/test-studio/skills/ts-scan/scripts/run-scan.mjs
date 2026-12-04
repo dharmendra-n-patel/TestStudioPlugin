@@ -1,14 +1,15 @@
 // The ts-scan skill's one entry point. Claude runs it and reads the summary; it never drives the browser itself.
 //
-//   node run-scan.mjs [--repo=<dir>] [--page=path | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"]
+//   node run-scan.mjs [--repo=<dir>] [--page=path | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"] [--area=Admin]
 //
 // --device emulates one of Playwright's device profiles (screen, touch, user agent, and its browser engine) instead of
 // a 1280×800 desktop window. --pending scans only the pages with open issues in the master list (issues.mjs) for this
-// setup. Every scan updates the master list.
+// setup. Every scan updates the master list. --area names the part of the app scanned (Bot, Admin, ...) in the report's
+// file name, for this scan only; teststudio.json's area is the default.
 //
 // Reads .teststudio/teststudio.json and pages.json (with --page, discovering that page and its views into it first), runs a11y-scan.mjs from the skills' runtime
 // (destructive guard always on), assembles and compares the result, and writes .teststudio/skill-scans/<id>/
-// {scan.json,summary.json,report.html} beside the script's screenshots and trees. Progress goes to stderr; stdout
+// {scan.json,summary.json,<App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html} beside the script's screenshots and trees. Progress goes to stderr; stdout
 // gets summary.json. Exit codes: 0 done, 2 usage, 3 unreachable or nothing checked, 4 another job is running,
 // 5 stopped.
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
@@ -18,7 +19,7 @@ import { writeReport } from './report.mjs';
 import * as master from './issues.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering, initRepo } = await import(new URL('repo.mjs', runtime));
+const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering, initRepo, reportFileName, appTitle } = await import(new URL('repo.mjs', runtime));
 const { ensurePackages, runScript, deviceProfile } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
@@ -118,10 +119,11 @@ await run(async () => {
   if (!existsSync(rawFile)) { rmSync(outDir, { recursive: true, force: true }); fail(code === 0 ? 1 : 5, `The scan failed (exit code ${code}) and saved nothing. ${errors.join('\n')}`.trim()); }
 
   const scan = build(readJson(rawFile), {
-    appName: new URL(baseUrl).host, baseUrl, standard, browser, device: device?.name ?? null, depth,
+    ...appTitle(settings, arg('area')), baseUrl, standard, browser, device: device?.name ?? null, depth,
     mode: allowDataChanges ? 'Data changes allowed' : 'Read-only',
     startedUtc: started.toISOString(), durationMs: Date.now() - started.getTime(),
   });
+  scan.reportFile = reportFileName(settings, arg('area'), started);
   rmSync(rawFile);
 
   // A scan that opened no page says nothing about the app; saved, it would read as clean and be compared with the next.
@@ -150,7 +152,7 @@ await run(async () => {
   const listReport = master.save(repo, list);
   const where = e => ({ rule: e.rule, target: e.target, page: e.page });
   const summary = {
-    scan: id, folder: relative(repo, outDir), report: join(outDir, 'report.html'), baseUrl, standard, browser, device: device?.name ?? null, depth, mode: scan.mode, signedIn: !!session, stopped: scan.stopped,
+    scan: id, folder: relative(repo, outDir), report: join(outDir, scan.reportFile), baseUrl, standard, browser, device: device?.name ?? null, depth, mode: scan.mode, signedIn: !!session, stopped: scan.stopped,
     pages: scan.pages, views: scan.views, uiStates: scan.states.length, interactions: scan.interactions,
     counts: { failing: baseline.length, ...Object.fromEntries(['critical', 'serious', 'moderate', 'minor'].map(i => [i, baseline.filter(x => x.impact === i).length])), advisory: advisory.length, review: review.length, marked },
     comparedWith: previousId ?? null,

@@ -57,6 +57,6 @@ await run(async () => {
     writeFileSync(summaryFile + '.tmp', JSON.stringify({ ...readJson(summaryFile), likelyFalsePositives: next }, null, 2));
     renameSync(summaryFile + '.tmp', summaryFile);
   }
-  writeReport(repo, dir);
-  process.stdout.write(JSON.stringify({ scan: id, likelyFalsePositives: next.length, report: join(dir, 'report.html') }) + '\n');
+  const report = writeReport(repo, dir);
+  process.stdout.write(JSON.stringify({ scan: id, likelyFalsePositives: next.length, report }) + '\n');
 });

@@ -34,7 +34,7 @@ it and help fix it.
 2. **Run the scan** in the background; it takes minutes, not seconds:
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/run-scan.mjs" --repo=<repo root> [--page=path | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"]
+   node "${CLAUDE_SKILL_DIR}/scripts/run-scan.mjs" --repo=<repo root> [--page=path | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"] [--area=Admin]
    ```
 
    - `--pending` when the user wants the open issues rechecked: it scans only the pages the master list (step 9) has
@@ -43,6 +43,8 @@ it and help fix it.
 
    - With no `--page`, it scans every page. Use `--page` when the user names one, and `--depth=quick` when they want
      a fast check (that skips what controls open and the UI check).
+   - `--area` when the user names the part of the app scanned (Bot, Admin, Online...): it goes in the report's file
+     name, `<App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html`, with `appName` (and `area`) from teststudio.json.
    - `--device` when the user names a phone or tablet: one of Playwright's device profiles, in any case. The script
      says which names are close when there's no such profile; pick one with the user, don't guess. The profile sets
      the screen, touch and user agent, and the engine: iPhones and iPads run in WebKit (no keyboard checks or
@@ -192,7 +194,7 @@ it and help fix it.
 - `scripts/run-scan.mjs`: the entry point. It locks the repo, checks the app answers, picks the pages
   (`runtime/lib/pages.mjs`, shared with ts-audit; with `--page` it discovers that page through
   `runtime/lib/discovery.mjs`, shared with ts-discover), builds the scan input, runs
-  `a11y-scan.mjs`, assembles, compares and writes `summary.json` and `report.html`.
+  `a11y-scan.mjs`, assembles, compares and writes `summary.json` and the report.
 - `${CLAUDE_PLUGIN_ROOT}/runtime/`: shared by the plugin's skills. It holds the browser scripts and the shared code
   (repo, settings, lock, sign-in). The first run installs Playwright and axe-core there, once, which needs the npm
   registry and Node 20 or later. The scan uses the installed Chrome or Edge.
@@ -209,6 +211,6 @@ it and help fix it.
   say, with the problems marked. The report's Screen reader section and `scripts/readout.mjs` use it.
 - `custom-rules.json` and `report/wcag-criteria.json`: Test Studio's own rules (their text and WCAG tags,
   including the ts-audit skill's, `source: "audit"`) and the WCAG criteria.
-- Scan output: `.teststudio/skill-scans/<id>/`, which holds `scan.json`, `summary.json`, `report.html`, `review.json`
+- Scan output: `.teststudio/skill-scans/<id>/`, which holds `scan.json`, `summary.json`, the report (`<App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html`; `report.html` in older scans), `review.json`
   (once you've recorded a likely false positive), screenshots
   (`issue-*.jpg`), accessibility trees and Tab orders. Open a screenshot when it helps to show the user an issue.

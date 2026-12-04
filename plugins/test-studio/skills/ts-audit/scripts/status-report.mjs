@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, loadSettings, readJson } = await import(new URL('repo.mjs', runtime));
+const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, appLabel, localDate } = await import(new URL('repo.mjs', runtime));
 
 const SEVERITY = {
   critical: 'Blocks some people from using a feature at all.',
@@ -103,8 +103,8 @@ export function writeStatusReport(repo) {
   const found = latestFullAudit(repo);
   if (!found) throw new UserError(2, 'There is no full audit to report on. Run the ts-audit skill without --page, --pending or --device, and let it finish.');
   const settings = loadSettings(repo);
-  const appName = settings.appName ?? found.audit.appName;
-  const file = join(found.dir, `accessibility-summary-${appName.replace(/[^\w.-]+/g, '-')}-${found.audit.startedUtc.slice(0, 10)}.html`);
+  const appName = [settings.appName ?? found.audit.appName, found.audit.area].filter(Boolean).join(' · ');
+  const file = join(found.dir, `accessibility-summary-${appLabel(settings, found.audit.area ?? undefined)}-${localDate(new Date(found.audit.startedUtc))}.html`);
   writeFileSync(file, renderStatus({ audit: found.audit, appName, owner: settings.owner ?? null }));
   return file;
 }

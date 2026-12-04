@@ -1,17 +1,19 @@
 // The ts-audit skill's one entry point. Claude runs it and reads the summary; it never drives the browser itself.
 //
-//   node run-audit.mjs [--repo=<dir>] [--page=path | --pending] [--nvda] [--device="iPhone 15"]
+//   node run-audit.mjs [--repo=<dir>] [--page=path | --pending] [--nvda] [--device="iPhone 15"] [--area=Admin]
 //
 // --device audits in that one Playwright device profile only, with every check a device setup can run, instead of
 // the seven setups. --pending checks, in each setup, only the pages the master list (ts-scan's issues.mjs) has open
-// issues on in that setup, and leaves out setups with none. Every audit updates the master list.
+// issues on in that setup, and leaves out setups with none. Every audit updates the master list. --area names the part
+// of the app audited (Bot, Admin, ...) in the report's file name, for this audit only; teststudio.json's area is the
+// default.
 //
 // Finds what this machine can test with (Chrome, Edge, Playwright's Firefox and WebKit, NVDA), scans the pages in
 // each setup it can run (desktop, and phone and tablet emulation), with the audit's extra checks, and writes
-// .teststudio/audits/<id>/ {audit.json, audit.html, and each setup's scan.json and report.html}. With --nvda (Windows,
-// NVDA installed) NVDA listens while the desktop setup runs in a visible window. Progress goes to stderr; stdout gets
-// the summary. Exit codes as run-scan.mjs: 0 done, 2 usage, 3 unreachable or nothing checked, 4 another job is running,
-// 5 stopped (what was found so far is kept).
+// .teststudio/audits/<id>/ {audit.json, <App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html, and each setup's
+// scan.json and report.html}. With --nvda (Windows, NVDA installed) NVDA listens while the desktop setup runs in a
+// visible window. Progress goes to stderr; stdout gets the summary. Exit codes as run-scan.mjs: 0 done, 2 usage,
+// 3 unreachable or nothing checked, 4 another job is running, 5 stopped (what was found so far is kept).
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { combine, renderAudit } from './audit-report.mjs';
@@ -20,7 +22,7 @@ import { nvdaPath, screenLocked, startListening, stopListening, spokenLines, tra
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
 const scanScripts = new URL('../../ts-scan/scripts/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering, initRepo } = await import(new URL('repo.mjs', runtime));
+const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering, initRepo, reportFileName, appTitle } = await import(new URL('repo.mjs', runtime));
 const { ensurePackages, runScript, deviceProfile } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
@@ -165,7 +167,7 @@ await run(async () => {
     if (!existsSync(rawFile)) { skipped.push({ setup, reason: `The scan failed (exit code ${code}). ${errors.slice(0, 3).join(' ')}`.trim() }); rmSync(outDir, { recursive: true, force: true }); continue; }
     const raw = readJson(rawFile);
     const scan = build(raw, {
-      appName: new URL(baseUrl).host, baseUrl, standard, browser: setup.browser, device: setup.device ?? null, depth: input.depth,
+      ...appTitle(settings, arg('area')), baseUrl, standard, browser: setup.browser, device: setup.device ?? null, depth: input.depth,
       mode: allowDataChanges ? 'Data changes allowed' : 'Read-only', startedUtc: new Date(setupStarted).toISOString(), durationMs: Date.now() - setupStarted,
     });
     rmSync(rawFile);
@@ -182,7 +184,7 @@ await run(async () => {
   const marksDir = join(ts, 'marks');
   const marks = existsSync(marksDir) ? readdirSync(marksDir).filter(f => f.endsWith('.json')).map(f => readJson(join(marksDir, f))) : [];
   const audit = combine({
-    header: { audit: id, appName: new URL(baseUrl).host, baseUrl, standard, device: device?.name ?? null, startedUtc: started.toISOString(), durationMs: Date.now() - started.getTime(),
+    header: { audit: id, ...appTitle(settings, arg('area')), reportFile: reportFileName(settings, arg('area'), started), baseUrl, standard, device: device?.name ?? null, startedUtc: started.toISOString(), durationMs: Date.now() - started.getTime(),
       signedIn: !!session, mode: allowDataChanges ? 'Data changes allowed' : 'Read-only', pages: scanTargets(allPages).map(p => p.view ? `${p.path} › ${p.view}` : p.path), pending, onePage: !!arg('page'), stopped },
     runs, skipped, marks, allowDataChanges,
     nvda: { listened: !nvdaReason, reason: nvdaReason, transcript: said },
@@ -197,14 +199,14 @@ await run(async () => {
   const listReport = master.save(repo, list);
   const where = e => ({ rule: e.rule, target: e.target, page: e.page, setup: master.setupLabel(e.setup) });
   writeJson(join(auditDir, 'audit.json'), audit);
-  writeFileSync(join(auditDir, 'audit.html'), renderAudit(audit));
+  writeFileSync(join(auditDir, audit.reportFile), renderAudit(audit));
   for (const d of readdirSync(auditsDir).sort().reverse().slice(KEEP)) rmSync(join(auditsDir, d), { recursive: true, force: true });
   // The director's summary, from a full audit only.
   const statusReport = !pending && !device && !arg('page') && !stopped ? writeStatusReport(repo) : null;
 
   // The summary Claude reads: counts, each criterion's status, and the issues with where they were found.
   const summary = {
-    audit: id, folder: relative(repo, auditDir), report: join(auditDir, 'audit.html'), statusReport, baseUrl, standard, device: audit.device, signedIn: !!session, mode: audit.mode, stopped,
+    audit: id, folder: relative(repo, auditDir), report: join(auditDir, audit.reportFile), statusReport, baseUrl, standard, device: audit.device, signedIn: !!session, mode: audit.mode, stopped,
     pages: audit.pages,
     setups: audit.setups.map(s => s.ran ? { setup: s.label, ran: true, states: s.states, failing: s.failing, toReview: s.toReview, report: join(auditDir, s.report) } : { setup: s.label, ran: false, reason: s.reason }),
     counts: audit.counts,

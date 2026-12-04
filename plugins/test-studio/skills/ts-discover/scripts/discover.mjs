@@ -2,11 +2,12 @@
 // .teststudio/pages.json (runtime/lib/discovery.mjs). Read-only: destructive-looking controls are never clicked, and
 // data changes only on a loopback base URL when teststudio.json allows them.
 //
-//   node discover.mjs [--repo=<dir>] [--url=<base URL>]
+//   node discover.mjs [--repo=<dir>] [--url=<base URL>] [--browser=chrome|msedge]
 //
-// With no .teststudio/ yet, --url sets one up first. Progress goes to stderr; stdout gets one JSON line:
-// { pages, views, added, missing, complete, brokenLinks, signedIn }. Exit codes: 0 done, 2 usage,
-// 3 unreachable or signed out, 4 another job is running, 5 stopped (the pages found so far are kept).
+// With no .teststudio/ yet, --url sets one up first, with --browser as the app's browser (Chrome by default). Progress
+// goes to stderr; stdout gets one JSON line: { pages, views, added, missing, complete, brokenLinks, signedIn }. Exit
+// codes: 0 done, 2 usage, 3 unreachable or signed out, 4 another job is running, 5 stopped (the pages found so far are
+// kept).
 import { resolve } from 'node:path';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
@@ -21,13 +22,18 @@ const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(na
 await run(async () => {
   // The repo, set up first when there's none and the user gave the app's URL.
   let repo = findRepo(arg('repo'));
-  const url = arg('url');
+  const url = arg('url'), browser = arg('browser')?.toLowerCase();
+  if (browser && !['chrome', 'msedge'].includes(browser)) throw new UserError(2, `--browser takes chrome or msedge, not ${arg('browser')}: discovery and sign-in run in Chrome or Edge.`);
   if (!repo) {
     if (!url) throw new UserError(2, 'No .teststudio/ here or above. Give the app\'s base URL (--url=http://localhost:5000) to set one up in this folder.');
     repo = resolve(arg('repo') ?? process.cwd());
-    for (const line of initRepo(repo, url)) process.stderr.write(line + '\n');
-  } else if (url && loadSettings(repo).baseUrl.replace(/\/+$/, '') !== url.replace(/\/+$/, ''))
-    process.stderr.write(`teststudio.json already names ${loadSettings(repo).baseUrl}; using that. Change baseUrl there to discover ${url}.\n`);
+    for (const line of initRepo(repo, url, browser)) process.stderr.write(line + '\n');
+  } else {
+    if (url && loadSettings(repo).baseUrl.replace(/\/+$/, '') !== url.replace(/\/+$/, ''))
+      process.stderr.write(`teststudio.json already names ${loadSettings(repo).baseUrl}; using that. Change baseUrl there to discover ${url}.\n`);
+    if (browser && loadSettings(repo).browser !== browser)
+      process.stderr.write(`teststudio.json already names ${loadSettings(repo).browser}; using that. Change browser there to use ${browser}.\n`);
+  }
 
   const settings = loadSettings(repo);
   const baseUrl = settings.baseUrl;

@@ -20,13 +20,15 @@ which is local to each developer and never committed. The ts-scan and ts-audit s
 ## Steps
 
 1. **Set up, if needed.** When there's no `.teststudio/`, ask the user for the app's base URL (for example
-   `http://localhost:5000`) unless they already gave it, and pass it as `--url`. That creates `teststudio.json` and a
+   `http://localhost:5000`) unless they already gave it, and pass it as `--url`. Also ask which browser to use, Chrome
+   (the default) or Edge, unless they already said, and pass it as `--browser=chrome` or `--browser=msedge`; only
+   these two, since discovery and sign-in run in them. That creates `teststudio.json` and a
    `.gitignore` for the local files. Tell the user that `teststudio.json` and `marks/` are meant to be committed.
 2. **Sign in first if the app needs it** (the ts-auth skill). Otherwise only the public pages are found.
 3. **Run discovery** in the background; a large app takes minutes:
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/discover.mjs" --repo=<repo root> [--url=<base URL>]
+   node "${CLAUDE_SKILL_DIR}/scripts/discover.mjs" --repo=<repo root> [--url=<base URL>] [--browser=chrome|msedge]
    ```
 
    - The first run installs Playwright and axe-core into the skills' runtime, once. That needs the npm registry, and

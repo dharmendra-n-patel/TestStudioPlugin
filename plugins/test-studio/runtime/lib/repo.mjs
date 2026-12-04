@@ -46,8 +46,32 @@ export function loadSettings(repo) {
   };
 }
 
-/** Writes .teststudio/ at `root`; on an existing one, adds only what's missing. Returns a line per change. */
-export function initRepo(root, url) {
+/** A name part: anything but letters, digits and dots becomes one hyphen (so "_" stays the separator). */
+const namePart = s => String(s).trim().replace(/[^A-Za-z0-9.]+/g, '-').replace(/^-+|-+$/g, '');
+
+/**
+ * The app's name and area as reports show them: teststudio.json's appName (else the app's host), and the area (--area,
+ * else teststudio.json's) or null.
+ */
+export const appTitle = (settings, area = settings.area) => ({ appName: settings.appName?.trim() || new URL(settings.baseUrl).host, area: area?.trim() || null });
+
+/** "ChatAIU-Admin": the app's name and area for a file name. */
+export function appLabel(settings, area = settings.area) {
+  const { appName, area: a } = appTitle(settings, area);
+  return [appName, a].filter(Boolean).map(namePart).join('-');
+}
+
+/** The day, local time, as YYYY-MM-DD. */
+export const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** A run's report file by the naming standard: <App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html. */
+export const reportFileName = (settings, area, started) => `${appLabel(settings, area)}_AccessibilityScan_${localDate(started)}.html`;
+
+/**
+ * Writes .teststudio/ at `root`; on an existing one, adds only what's missing. Returns a line per change. A new
+ * teststudio.json takes `browser` (chrome or msedge) when given.
+ */
+export function initRepo(root, url, browser) {
   const dir = join(root, FOLDER), done = [];
   const rel = p => relative(root, p).replace(/\\/g, '/');
   mkdirSync(dir, { recursive: true });
@@ -55,7 +79,7 @@ export function initRepo(root, url) {
   if (!existsSync(settingsFile)) {
     writeJson(settingsFile, {
       baseUrl: (url ?? 'http://localhost:5000').replace(/\/+$/, ''), includeRoutes: [], excludeRoutes: [], startPages: [], standard: 'Wcag22AA',
-      checks: { crawl: true, keyboard: true, uiCheck: true, tree: true }, allowDataChanges: false, browser: 'chrome', testBrowsers: [],
+      checks: { crawl: true, keyboard: true, uiCheck: true, tree: true }, allowDataChanges: false, browser: browser ?? 'chrome', testBrowsers: [],
     });
     done.push(`Created ${rel(settingsFile)}`);
   } else if (url) done.push(`Kept ${rel(settingsFile)} as it is; change its baseUrl to use ${url} every time.`);

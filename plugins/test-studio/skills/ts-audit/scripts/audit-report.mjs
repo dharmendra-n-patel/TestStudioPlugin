@@ -31,7 +31,7 @@ export function combine({ header, runs, skipped, marks, nvda, allowDataChanges }
     let x = into.get(key);
     if (!x) into.set(key, x = { rule: i.ruleId, help: rule.help, helpUrl: rule.helpUrl, impact: i.impact, criteria: criteriaFromTags(rule.tags),
       target: i.target, html: i.html.slice(0, 400), why: i.failureSummary, pages: [], setups: [] });
-    // The first setup's screenshot of it, beside audit.html in that setup's folder.
+    // The first setup's screenshot of it, beside the audit's report in that setup's folder.
     if (i.screenshotFile && /^[\w.-]+\.jpg$/.test(i.screenshotFile)) x.shot ??= `${run.setup.id}/${i.screenshotFile}`;
     for (const o of i.occurrences) if (!x.pages.includes(o.pagePath)) x.pages.push(o.pagePath);
     if (!x.setups.includes(run.setup.id)) x.setups.push(run.setup.id);
@@ -131,13 +131,17 @@ export function renderAudit(audit) {
         <ol>${g.said.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
       </details>`).join('') || '<p>NVDA said nothing while the scan ran.</p>' : `<p>${esc(audit.nvda.reason)}</p>`;
   const c = audit.counts;
+  const appTitle = audit.area ? `${audit.appName} · ${audit.area}` : audit.appName;
+  // As the director's summary counts them: WCAG issues only, each once however many pages and setups it was found in.
+  const wcagIssues = audit.issues.filter(i => i.criteria.length);
+  const severity = ['critical', 'serious', 'moderate', 'minor'].map(k => [k, wcagIssues.filter(i => i.impact === k).length]);
 
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Accessibility audit: ${esc(audit.appName)}</title>
+<title>Accessibility audit: ${esc(appTitle)}</title>
 <style>
   :root { --bg: #ffffff; --fg: #1b1f24; --muted: #57606a; --line: #d0d7de; --panel: #f6f8fa; --link: #0b5cad;
     --fail: #b3261e; --fail-bg: #fdecea; --review: #8a5300; --review-bg: #fff4e0; --ok: #1a7f37; --ok-bg: #e6f4ea; --na: #57606a; --na-bg: #eef1f4; --person: #3b4a8f; --person-bg: #eceffb; }
@@ -155,6 +159,7 @@ export function renderAudit(audit) {
   .counts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
   .counts li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--panel); }
   .counts strong { font-size: 1.3rem; display: block; }
+  .counts li.critical, .counts li.serious { border: 2px solid var(--fail); } .counts li.critical strong, .counts li.serious strong { color: var(--fail); }
   .scroll { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; min-width: 640px; }
   th, td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); padding: 8px; }
@@ -173,10 +178,17 @@ export function renderAudit(audit) {
 </head>
 <body>
 <main>
-  <h1>Accessibility audit: ${esc(audit.appName)}</h1>
+  <h1>Accessibility audit: ${esc(appTitle)}</h1>
   <p class="muted">${esc(audit.standard === 'Wcag22AA' ? 'WCAG 2.2 Level AA' : 'WCAG 2.1 Level AA')} · ${esc(new Date(audit.startedUtc).toLocaleString())} · ${audit.pages.length} page${audit.pages.length === 1 ? '' : 's'} · ${audit.signedIn ? 'signed in' : 'signed out'} · ${esc(audit.mode)}${audit.device ? ` · ${esc(audit.device)} only` : ''}${audit.pending ? ' · only pages with open issues' : ''}</p>
   <p class="note">An unreviewed, automated audit by Test Studio's ts-audit skill: what this machine could test, and what a person still has to. “No automated failures” isn't a pass, and nothing here is a conformance claim.</p>
 
+  <h2>WCAG issues by severity</h2>
+  <ul class="counts" aria-label="WCAG issues by severity">
+    ${severity.map(([k, n]) => `<li class="${k}"><strong>${n}</strong>${k[0].toUpperCase() + k.slice(1)}</li>`).join('\n    ')}
+  </ul>
+  <p class="muted">${wcagIssues.length} WCAG issue${wcagIssues.length === 1 ? '' : 's'} in all. An issue is one problem on one element, counted once however many pages and setups it was found in; best-practice issues, marked issues and findings to review aren't counted.</p>
+
+  <h2>WCAG criteria by status</h2>
   <ul class="counts" aria-label="Criteria by status">
     <li><strong>${c.fail}</strong>${esc(STATUS.fail)}</li>
     <li><strong>${c.review}</strong>${esc(STATUS.review)}</li>
