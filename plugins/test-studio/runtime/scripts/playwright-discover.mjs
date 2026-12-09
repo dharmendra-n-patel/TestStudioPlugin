@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { settlePage, trackRequests } from './settle.mjs';
 import { layoutOf } from './layout.mjs';
 import { attrSelector, describeStep, destructiveName, looksDestructive, mayChangeData, replaySteps, runMarker } from './click-steps.mjs';
+import { INIT_SCRIPT, appFrames, inFrames } from './a11y-checks.mjs';
 
 function arg(name, fallback = undefined) {
   const prefix = `--${name}=`;
@@ -257,22 +258,31 @@ async function readPage(page, consoleErrors, pending, url) {
   return observe(page, consoleErrors);
 }
 
+// Click steps on what's in an app's iframe (a chat widget's) say which iframe (click-steps.mjs); keys tell them apart.
+const inFrame = (step, f) => f.chain.length ? { ...step, frame: f.chain } : step;
+const frameKey = step => step.frame ? step.frame.join(' | ') + ' | ' : '';
 // What's on screen now, so a view reached by clicking reads as its own state; header, navigation and footer are left
-// out, since they're the same in every view.
-const contentPrint = page => page.locator('main').first().ariaSnapshot({ timeout: 5000 })
-  .catch(() => page.locator('body').ariaSnapshot({ timeout: 5000 })).catch(() => '');
-const dialogOpen = page => page.locator('[role=dialog]:visible, [role=alertdialog]:visible, dialog[open]').count().then(n => n > 0).catch(() => false);
-// The open dialog's accessible name: its label, what labels it, or its first heading.
-const dialogName = page => page.evaluate(() => {
+// out, since they're the same in every view. The app's iframes are read whole.
+const contentPrint = async page => {
+  const own = await page.locator('main').first().ariaSnapshot({ timeout: 5000 })
+    .catch(() => page.locator('body').ariaSnapshot({ timeout: 5000 })).catch(() => '');
+  const frames = (await appFrames(page).catch(() => [])).slice(1);
+  const inner = await Promise.all(frames.map(f => f.frame.locator('body').ariaSnapshot({ timeout: 5000 }).catch(() => '')));
+  return [own, ...inner].join('\n');
+};
+const dialogOpen = page => inFrames(page, () => Array.from(document.querySelectorAll('[role=dialog], [role=alertdialog], dialog[open]')).some(e => e.checkVisibility()))
+  .then(per => per.some(f => f.value)).catch(() => false);
+// The open dialog's accessible name: its label, what labels it, or its first heading. The innermost (an iframe's) first.
+const dialogName = page => inFrames(page, () => {
   const d = Array.from(document.querySelectorAll('[role=dialog], [role=alertdialog], dialog[open]')).find(e => e.checkVisibility());
   if (!d) return '';
   const byId = (d.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ');
   return (d.getAttribute('aria-label') || byId || d.querySelector('h1, h2, h3, h4, legend')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-}).catch(() => '');
+}).then(per => per.map(f => f.value).filter(Boolean).pop() ?? '').catch(() => '');
 // What can be clicked on screen now, page-wide: links by their href and the rest by tag or role and text. Compared before
 // and after a toggle's click, the difference is what the toggle showed (a menu's items). A listbox's options are values
 // to pick (a picker's records), not views, so they're left out.
-const clickables = page => page.evaluate(() => {
+const clickables = page => inFrames(page, () => {
   const norm = s => (s || '').replace(/\s+/g, ' ').trim();
   const out = [];
   for (const e of document.querySelectorAll('a[href], button, [role=button], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]')) {
@@ -292,11 +302,14 @@ const clickables = page => page.evaluate(() => {
     if (nth >= 0) out.push({ key: css + '|' + text + '|' + nth, step: { css, text, nth, label }, toggle: e.matches('[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded]') });
   }
   return out;
-}).catch(() => []);
+}).then(per => per.flatMap(f => f.value.map(c => ({ ...c, key: f.prefix + c.key,
+  ...(c.step ? { step: inFrame(c.step, f) } : { link: { ...c.link, ...(f.chain.length ? { frame: f.chain } : {}) } }) })))).catch(() => []);
 
+// What the page shows, and what in it can be clicked or filled in; the app's iframes' (a chat widget's) too, with the
+// iframes leading to each (inFrame). The snapshot (AI mode) already holds what's in iframes.
 async function observe(page, consoleErrors) {
   const snapshot = await page.ariaSnapshot({ mode: 'ai' });
-  const meta = await page.evaluate(() => {
+  const [own, ...frames] = await inFrames(page, () => {
     // Inside a table pager. Only an element holding no table counts: a grid's wrapper is often named for its pager too.
     const inPager = e => {
       for (let x = e.parentElement; x; x = x.parentElement)
@@ -454,6 +467,7 @@ async function observe(page, consoleErrors) {
           const submit = buttons.find(b => b.getAttribute('type') === 'submit' || /\b(send|submit|post|ask|reply|comment|save|add|go)\b/i.test(nameOf(b)))
             ?? (buttons.length === 1 ? buttons[0] : null);
           if (submit && nameOf(submit)) forms.push({ action: location.href, method: '', noValidate: true, search: false, hasPassword: false, formless: true, submit: nameOf(submit), fields: [fieldOf(el)],
+            inDialog: !!el.closest('[role=dialog], [role=alertdialog], dialog'),
             locate: { ...locate(el, ['aria-label', 'placeholder', 'name', 'id']), label: labelOf(el) }, send: buttonStep(submit) });
           break;
         }
@@ -461,6 +475,16 @@ async function observe(page, consoleErrors) {
       return forms.filter(f => f.fields.length > 0 && f.submit && !f.search && !f.hasPassword && f.method !== 'get').slice(0, 5);
     })()
   }; });
+  const meta = own.value;
+  for (const f of frames) {
+    const m = f.value;
+    meta.links.push(...m.links.map(l => ({ ...l, ...(f.chain.length ? { frame: f.chain } : {}) })));
+    meta.targets.push(...m.targets.map(t => inFrame(t, f)));
+    meta.toggles.push(...m.toggles.map(t => inFrame(t, f)));
+    meta.testIds.push(...m.testIds);
+    meta.headings.push(...m.headings);
+    meta.forms.push(...m.forms.map(x => x.formless ? { ...x, locate: inFrame(x.locate, f), send: inFrame(x.send, f) } : x));
+  }
   return { snapshot, meta, consoleErrors: consoleErrors.slice(0, 20) };
 }
 
@@ -519,19 +543,22 @@ function accept(url, { snapshot, meta, consoleErrors }, { here = null, steps = n
   // A page outside includeRoutes (the start URL as the way in, a redirect) is only read for its links to included pages.
   const inScope = kept(actualUrl);
   for (const link of singlePage ? [] : linkList) addLink(link, here, hereKey, inScope);
-  // An open dialog covers the page, so nothing behind it is clicked from there.
-  if (inScope && here.clicks.length < MAX_CLICK_DEPTH && !dialog && !singlePage) {
-    for (const step of (meta.targets ?? []).filter(t => clickSafe(t.label) && !pagerName.test(t.label)))
-      enqueueClick({ url: here.url, clicks: here.clicks, step, key: `${hereKey}|${step.css}|${step.text}` });
-    for (const step of (meta.toggles ?? []).filter(t => clickSafe(t.label)))
-      enqueueClick({ url: here.url, clicks: here.clicks, step, toggle: true, key: `${hereKey}|toggle|${step.css}|${step.text}` });
+  if (inScope && here.clicks.length < MAX_CLICK_DEPTH && !singlePage) {
+    // An open dialog covers the page, so nothing behind it is clicked from there.
+    if (!dialog) {
+      for (const step of (meta.targets ?? []).filter(t => clickSafe(t.label) && !pagerName.test(t.label)))
+        enqueueClick({ url: here.url, clicks: here.clicks, step, key: `${hereKey}|${frameKey(step)}${step.css}|${step.text}` });
+      for (const step of (meta.toggles ?? []).filter(t => clickSafe(t.label)))
+        enqueueClick({ url: here.url, clicks: here.clicks, step, toggle: true, key: `${hereKey}|toggle|${frameKey(step)}${step.css}|${step.text}` });
+    }
     // With data changes allowed, one marked message in each chat box (not from a state already reached by sending one):
-    // what the app shows once a conversation exists is a view of its own.
+    // what the app shows once a conversation exists is a view of its own. In a dialog view, only a chat box the dialog
+    // shows from an iframe (a chat window), not a field of the dialog itself (feedback, a transcript's email address).
     if (allowDataChanges && !here.clicks.some(c => c.fill != null))
-      for (const form of (meta.forms ?? []).filter(f => f.locate?.nth >= 0 && f.send?.nth >= 0 && !destructiveName.test(f.submit)
+      for (const form of (meta.forms ?? []).filter(f => f.locate?.nth >= 0 && f.send?.nth >= 0 && !destructiveName.test(f.submit) && !(dialog && f.inDialog)
         && !(keepDestructiveGuard && looksDestructive(f.send?.label ?? f.send?.text))))
-        enqueueClick({ url: here.url, clicks: [...here.clicks, { css: form.locate.css, nth: form.locate.nth, label: form.locate.label, fill: sentMessage }], step: form.send,
-          viewName: `After “${form.submit}”`, key: `${hereKey}|send|${form.locate.css}` });
+        enqueueClick({ url: here.url, clicks: [...here.clicks, { css: form.locate.css, nth: form.locate.nth, label: form.locate.label, fill: sentMessage,
+          ...(form.locate.frame ? { frame: form.locate.frame } : {}) }], step: form.send, viewName: `After “${form.submit}”`, key: `${hereKey}|send|${frameKey(form.locate)}${form.locate.css}` });
   }
 }
 
@@ -547,18 +574,19 @@ function addLink(link, here, hereKey, inScope = true) {
   // A link is found again by its href, unless that holds a GUID: some apps make it anew on each render (a sub-menu's
   // href="/00f843a1-…"), so it's found by its text and place among links showing that text instead.
   const byText = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(link.raw ?? '') && label && link.textNth >= 0;
-  const step = link.raw && link.visible !== false && !link.blank && !pager && link.nth >= 0 && clickSafe(label)
+  const found = link.raw && link.visible !== false && !link.blank && !pager && link.nth >= 0 && clickSafe(label)
     ? (byText ? { css: 'a[href]', text: label, nth: link.textNth, label } : { css: attrSelector('a', 'href', link.raw), nth: link.nth, label })
     : null;
+  const step = found && link.frame?.length ? { ...found, frame: link.frame } : found;
   if (!kept(link.href)) {
     // Outside includeRoutes: never opened. On an included page it may still be a placeholder whose click shows a view of
     // this page (a section nav with href="Sources"), so it's clicked where it is; where else it leads isn't kept. The app's
     // header and footer menus aren't sections of the page: discovering one page, they'd be clicked through one by one.
-    if (inScope && step && !link.chrome) enqueueClick({ url: here.url, clicks: here.clicks, step, key: `${hereKey}|${step.css}|${step.text ?? ''}|${step.nth}` });
+    if (inScope && step && !link.chrome) enqueueClick({ url: here.url, clicks: here.clicks, step, key: `${hereKey}|${frameKey(step)}${step.css}|${step.text ?? ''}|${step.nth}` });
     return;
   }
   if (step) {
-    const source = { url: here.url, clicks: here.clicks, step, key: `${hereKey}|${step.css}|${step.text ?? ''}|${step.nth}`, retryOf: link.href };
+    const source = { url: here.url, clicks: here.clicks, step, key: `${hereKey}|${frameKey(step)}${step.css}|${step.text ?? ''}|${step.nth}`, retryOf: link.href };
     const sources = linkSources.get(link.href) ?? [];
     if (sources.length < 5) linkSources.set(link.href, [...sources, source]);
     if (failedLinks.has(link.href)) enqueueClick(source);
@@ -674,7 +702,7 @@ function acceptClick(job, outcome) {
         const href = normalizeUrl(item.link.href);
         if (href && isSafeCrawlUrl(href) && !excluded(href)) addLink({ ...item.link, href, visible: true, pager: false }, here, hereKey);
       } else if (clickSafe(item.step.label) && !pagerName.test(item.step.label))
-        enqueueClick({ url: job.url, clicks: here.clicks, step: item.step, toggle: item.toggle, key: `${hereKey}|${item.step.css}|${item.step.text}` });
+        enqueueClick({ url: job.url, clicks: here.clicks, step: item.step, toggle: item.toggle, key: `${hereKey}|${frameKey(item.step)}${item.step.css}|${item.step.text}` });
     }
     return;
   }
@@ -694,6 +722,8 @@ function acceptClick(job, outcome) {
 }
 
 const context = await browser.newContext(storageState ? { storageState } : {});
+// The scan's helpers in every document, iframes included: appFrames and the selectors of iframes use them.
+await context.addInitScript({ content: INIT_SCRIPT });
 let active = 0;
 // Clicks that send a message run one at a time: the tabs share one signed-in user, and a message sent in one tab
 // changes what the others show (a chat app's current conversation), which hid the controls they were about to click.

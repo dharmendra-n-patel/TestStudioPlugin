@@ -78,13 +78,87 @@ export const INIT_SCRIPT = `(() => {
 /** Live-region text since the last read, cleared as it's read. */
 export const readLive = page => page.evaluate(() => { const l = window.__tsLive || []; window.__tsLive = []; return l; }).catch(() => []);
 
+const urlOf = f => { try { return new URL(f.url()); } catch { return null; } };
+
+/**
+ * The documents the checks look at: the page and its iframes from the app's own host (any port: a chat widget served by
+ * another local app), as axe checks them, that can be reached (shown, not aria-hidden, inert or behind a modal
+ * <dialog>), nested ones included; not third-party embeds. Each with its selector prefix, as axe writes iframe hops
+ * ("#chat | "), the selectors of the iframes leading to it (a click step's frame), and where its document's (0, 0) is in
+ * the page's document.
+ */
+export async function appFrames(page) {
+  const main = page.mainFrame(), host = urlOf(main)?.hostname;
+  const out = [{ frame: main, prefix: '', chain: [], x: 0, y: 0 }];
+  const visit = async parent => {
+    for (const frame of parent.frame.childFrames()) {
+      if (urlOf(frame)?.hostname !== host) continue;
+      const el = await frame.frameElement().catch(() => null);
+      if (!el) continue;
+      const at = await el.evaluate(e => {
+        const modal = document.querySelector('dialog:modal');
+        if (e.closest('[aria-hidden="true"], [inert]') || !window.__ts.visible(e) || (modal && !modal.contains(e))) return null;
+        const r = e.getBoundingClientRect();
+        return { sel: window.__ts.cssPath(e), x: r.left + e.clientLeft + scrollX, y: r.top + e.clientTop + scrollY };
+      }).catch(() => null);
+      await el.dispose();
+      const scroll = at && await frame.evaluate(() => window.__ts ? [scrollX, scrollY] : null).catch(() => null);
+      if (!scroll) continue;
+      const f = { frame, prefix: parent.prefix + at.sel + ' | ', chain: [...parent.chain, at.sel], x: parent.x + at.x - scroll[0], y: parent.y + at.y - scroll[1] };
+      out.push(f);
+      await visit(f);
+    }
+  };
+  await visit(out[0]);
+  return out;
+}
+
+/** fn run in each of appFrames' documents: [{ ...frame, value }]. The page's failure throws; an iframe's is skipped. */
+export async function inFrames(page, fn, arg) {
+  const out = [];
+  for (const f of await appFrames(page)) {
+    const value = f.prefix ? await f.frame.evaluate(fn, arg).catch(() => undefined) : await f.frame.evaluate(fn, arg);
+    if (value !== undefined) out.push({ ...f, value });
+  }
+  return out;
+}
+
+/** Findings from inFrames, their selectors (`keys`) written through the iframe and their rects moved into the page's document. */
+export const fromFrames = (per, keys = ['target']) => per.flatMap(f => f.value.map(x => {
+  const y = { ...x };
+  for (const k of keys) if (y[k]) y[k] = f.prefix + y[k];
+  if (y.rect) y.rect = { ...y.rect, x: y.rect.x + f.x, y: y.rect.y + f.y };
+  return y;
+}));
+
+/**
+ * Where focus is: the innermost of the app's documents holding it ({ frame, prefix }), and whether it's on that
+ * document itself (body) rather than an element. A third-party iframe holding focus counts as an element of the page.
+ */
+export async function focusedDoc(page) {
+  const main = page.mainFrame(), host = urlOf(main)?.hostname;
+  let frame = main, prefix = '';
+  for (let i = 0; i < 5; i++) {
+    const s = await frame.evaluate(() => {
+      const e = document.activeElement;
+      return { body: !e || e === document.body || e === document.documentElement, sel: e?.tagName === 'IFRAME' ? window.__ts.cssPath(e) : null };
+    });
+    if (!s.sel) return { frame, prefix, body: s.body };
+    const h = await frame.evaluateHandle(() => document.activeElement);
+    const child = await h.asElement()?.contentFrame().catch(() => null);
+    await h.dispose();
+    if (!child || urlOf(child)?.hostname !== host || !await child.evaluate(() => !!window.__ts).catch(() => false)) return { frame, prefix, body: false };
+    frame = child; prefix += s.sel + ' | ';
+  }
+  return { frame, prefix, body: false };
+}
+
 /**
  * Lets axe check inside the page's iframes from the app's own host (any port: a chat widget served by another local
  * app), not third-party embeds. axe answers only same-origin frames running its own version, so each such frame gets
  * our axe again when the app loaded another one, and every frame involved allows the others' origins.
  */
 async function shareAxeWithFrames(page) {
-  const urlOf = f => { try { return new URL(f.url()); } catch { return null; } };
   const main = page.mainFrame(), host = urlOf(main)?.hostname;
   const frames = page.frames().filter(f => f !== main && urlOf(f)?.hostname === host);
   if (!frames.length) return;
@@ -126,10 +200,11 @@ export async function runAxe(page, tags) {
 
 /**
  * The Accessibility Test Framework's clickable-area checks, for the web: targets under 44 px (axe checks WCAG's 24),
- * elements that look clickable but aren't controls, and links with one name and different destinations.
+ * elements that look clickable but aren't controls, and links with one name and different destinations. In the page
+ * and the app's iframes (appFrames).
  */
 export async function runScannerChecks(page) {
-  return page.evaluate(() => {
+  const per = await inFrames(page, () => {
     const { cssPath, html, visible, srOnly } = window.__ts;
     const results = [];
     const add = (id, review, nodes) => { if (nodes.length) results.push({ id, review, nodes: nodes.slice(0, 50) }); };
@@ -165,10 +240,15 @@ export async function runScannerChecks(page) {
       if (!name) continue;
       (byName.get(name) || byName.set(name, []).get(name)).push(a);
     }
+    // One finding per name, on its first element, keyed by the name (sameName: its markup isn't part of the key), so
+    // a control repeated in every card or chat answer is one item, not one per copy and per state.
     const dup = [];
+    const once = (kind, name, list, text) => dup.push({ target: cssPath(list[0]), html: html(list[0]), key: `${kind} named "${name}"`, sameName: true,
+      summary: text + ' This is the first of them.' });
     for (const [name, links] of byName) {
-      if (new Set(links.map(a => a.href.split('#')[0])).size < 2) continue;
-      for (const a of links) dup.push({ target: cssPath(a), html: html(a), summary: `${links.length} links are named "${name}" but go to ${new Set(links.map(l => l.href.split('#')[0])).size} different places.` });
+      const places = new Set(links.map(a => a.href.split('#')[0])).size;
+      if (places < 2) continue;
+      once('links', name, links, `${links.length} links are named "${name}" but go to ${places} different places.`);
     }
     // Menu and disclosure buttons with one name that open different things (a header's "System" menu and an account menu
     // whose hidden text was copied from it). What each opens: aria-controls, or a library's own toggle attribute.
@@ -184,7 +264,7 @@ export async function runScannerChecks(page) {
     for (const [name, list] of toggles) {
       const targets = new Set(list.map(opens));
       if (targets.size < 2) continue;
-      for (const b of list) dup.push({ target: cssPath(b), html: html(b), summary: `${list.length} buttons are named "${name}" but open ${targets.size} different menus or panels.` });
+      once('buttons', name, list, `${list.length} buttons are named "${name}" but open ${targets.size} different menus or panels.`);
     }
     add('ts-duplicate-name', true, dup);
 
@@ -244,18 +324,38 @@ export async function runScannerChecks(page) {
     add('ts-landmark-name', false, landmarks);
     return results;
   });
+  // One result per rule, its nodes from every document.
+  const by = new Map();
+  for (const f of per) for (const r of f.value) {
+    const key = r.id + '|' + r.review;
+    if (!by.has(key)) by.set(key, { ...r, nodes: [] });
+    by.get(key).nodes.push(...fromFrames([{ ...f, value: r.nodes }], ['target', 'key']));
+  }
+  return [...by.values()];
 }
 
 /**
  * The UI check's look at text, in document coordinates so it can be boxed on a full-page screenshot: text cut off by
- * a box that hides overflow (or ends in an ellipsis), text drawn over other text, and lines over 100 characters.
+ * a box that hides overflow (or ends in an ellipsis), text drawn over other text, and lines over 100 characters. In
+ * the page and the app's iframes, whose boxes are moved to where the iframe shows them.
  */
 export async function textCheck(page, { lineLength = false } = {}) {
-  return page.evaluate(lineLength => {
+  const per = await inFrames(page, lineLength => {
     const { cssPath, html, visible, srOnly } = window.__ts;
     const out = { clipped: [], overlap: [], long: [] };
     const doc = r => ({ x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height });
-    const textRect = e => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); };
+    // The element's own text only: its child elements are checked themselves, and one hidden for screen readers (a
+    // 1px "(opens in new tab)" whose words wrap down past the box) is never drawn.
+    const textRect = e => {
+      let u = null;
+      for (const n of e.childNodes) {
+        if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+        const range = document.createRange(); range.selectNodeContents(n);
+        const r = range.getBoundingClientRect();
+        u = u ? { left: Math.min(u.left, r.left), top: Math.min(u.top, r.top), right: Math.max(u.right, r.right), bottom: Math.max(u.bottom, r.bottom) } : r;
+      }
+      return u;
+    };
     // Kept where it's never drawn until focused, like a skip link at top: -96px: above or left of the page, or fixed
     // outside the viewport. Its text overlaps nothing (scrolled content passes the same viewport spot).
     const offScreen = e => {
@@ -323,7 +423,9 @@ export async function textCheck(page, { lineLength = false } = {}) {
         const c = n.getBoundingClientRect();
         if (c.width < 2 || c.height < 2) break;
         const ellipsis = s.textOverflow === 'ellipsis' && n.scrollWidth > n.clientWidth + 1;
-        const cut = hides && (t.right > c.right + 2 || t.bottom > c.bottom + 2 || t.left < c.left - 2);
+        // Per axis: a box with overflow-x hidden but overflow-y auto (a chat window) scrolls to text below it.
+        const hx = /hidden|clip/.test(s.overflowX), hy = /hidden|clip/.test(s.overflowY);
+        const cut = (hx && (t.right > c.right + 2 || t.left < c.left - 2)) || (hy && t.bottom > c.bottom + 2);
         if ((ellipsis || cut) && !seen.has(n)) {
           seen.add(n);
           out.clipped.push({ target: cssPath(n), html: html(n), rect: doc(c),
@@ -396,6 +498,8 @@ export async function textCheck(page, { lineLength = false } = {}) {
     }
     return out;
   }, lineLength);
+  const all = list => fromFrames(per.map(f => ({ ...f, value: f.value[list] })));
+  return { clipped: all('clipped'), overlap: all('overlap'), long: all('long') };
 }
 
 /** At the current width, whether the page scrolls sideways, and the outermost elements sticking out past the edge. */
@@ -443,30 +547,89 @@ export async function drawOverlay(page, items) {
   return () => page.evaluate(() => document.getElementById('__ts_overlay')?.remove()).catch(() => { });
 }
 
-/** Element rectangles (document coordinates) for axe selectors, for the overlay; null for ones not found or in frames. */
+// The element an axe selector names in this document (shadow DOM hops " >>> "), or null. Runs in the page.
+const findTarget = sel => {
+  let root = document, el = null;
+  for (const part of sel.split(' >>> ')) { try { el = root.querySelector(part); } catch { return null; } if (!el) return null; root = el.shadowRoot || el; }
+  return el === document.documentElement || el === document.body || el === document.head || el.closest('head') ? null : el;
+};
+
+// The app's document an axe selector is in, and the selector within it: { frame, sel } or null.
+async function targetFrame(page, target) {
+  const i = target.lastIndexOf(' | ');
+  if (i < 0) return { frame: { frame: page.mainFrame(), x: 0, y: 0 }, sel: target };
+  const frame = (await appFrames(page)).find(f => f.prefix === target.slice(0, i + 3));
+  return frame ? { frame, sel: target.slice(i + 3) } : null;
+}
+
+/** Element rectangles (document coordinates) for axe selectors, for the overlay; null for ones not found. One in an iframe is where the iframe shows it. */
 export async function rectsFor(page, targets) {
-  return page.evaluate(targets => targets.map(sel => {
-    if (sel.includes(' | ')) return null;
-    let root = document, el = null;
-    for (const part of sel.split(' >>> ')) { try { el = root.querySelector(part); } catch { return null; } if (!el) return null; root = el.shadowRoot || el; }
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 ? { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height } : null;
-  }), targets);
+  const out = [];
+  for (const t of targets) {
+    const at = await targetFrame(page, t);
+    const r = at && await at.frame.frame.evaluate(sel => {
+      let root = document, el = null;
+      for (const part of sel.split(' >>> ')) { try { el = root.querySelector(part); } catch { return null; } if (!el) return null; root = el.shadowRoot || el; }
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height } : null;
+    }, at.sel).catch(() => null);
+    out.push(r ? { ...r, x: r.x + at.frame.x, y: r.y + at.frame.y } : null);
+  }
+  return out;
 }
 
 /**
  * Scrolls the element to the middle of the viewport and draws a box around it; returns the clip to photograph (the
- * element with some of the page around it), or null if it isn't visible.
+ * element with some of the page around it), or null if it isn't visible. One in an iframe is boxed where the iframe
+ * shows it.
  */
+/**
+ * In the element's frame: for a native input made invisible (opacity 0) and drawn by its label instead, as Rivet's
+ * radios and checkboxes are (the circle is the label's absolutely positioned ::before, outside every element's box),
+ * where the labels and those pseudo-elements are drawn: { left, top, right, bottom } offsets from the input's own
+ * edges. Null for anything else.
+ */
+const drawnBy = e => {
+  if (!e.labels?.length || getComputedStyle(e).opacity !== '0') return null;
+  const own = e.getBoundingClientRect();
+  let u = null; // the input's own box is left out: it draws nothing
+  const add = r => { if (r.width && r.height) u = u ? { left: Math.min(u.left, r.left), top: Math.min(u.top, r.top), right: Math.max(u.right, r.right), bottom: Math.max(u.bottom, r.bottom) } : { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
+  const px = v => parseFloat(v) || 0;
+  for (const l of e.labels) {
+    add(l.getBoundingClientRect());
+    for (const which of ['::before', '::after']) {
+      const s = getComputedStyle(l, which);
+      if (s.content === 'none' || s.position !== 'absolute') continue;
+      // Placed against its containing block: the label if positioned, else the label's offset parent.
+      const cb = getComputedStyle(l).position !== 'static' ? l : l.offsetParent;
+      if (!cb) continue;
+      const c = cb.getBoundingClientRect();
+      const w = px(s.width) + (s.boxSizing === 'border-box' ? 0 : px(s.paddingLeft) + px(s.paddingRight) + px(s.borderLeftWidth) + px(s.borderRightWidth));
+      const h = px(s.height) + (s.boxSizing === 'border-box' ? 0 : px(s.paddingTop) + px(s.paddingBottom) + px(s.borderTopWidth) + px(s.borderBottomWidth));
+      const x = s.left !== 'auto' ? c.left + cb.clientLeft + px(s.left) : s.right !== 'auto' ? c.right - cb.clientLeft - px(s.right) - w : null;
+      const y = s.top !== 'auto' ? c.top + cb.clientTop + px(s.top) : s.bottom !== 'auto' ? c.bottom - cb.clientTop - px(s.bottom) - h : null;
+      if (x !== null && y !== null) add({ left: x, top: y, right: x + w, bottom: y + h, width: w, height: h });
+    }
+  }
+  return u && { left: u.left - own.left, top: u.top - own.top, right: u.right - own.right, bottom: u.bottom - own.bottom };
+};
+
 export async function highlight(page, target) {
-  return page.evaluate(sel => {
-    document.getElementById('__ts_hl')?.remove();
-    if (sel.includes(' | ')) return null; // inside an iframe
-    let root = document, el = null;
-    for (const part of sel.split(' >>> ')) { try { el = root.querySelector(part); } catch { return null; } if (!el) return null; root = el.shadowRoot || el; }
-    if (el === document.documentElement || el === document.body || el === document.head || el.closest('head')) return null;
-    el.scrollIntoView({ block: 'center', inline: 'center' });
-    const r = el.getBoundingClientRect();
+  await clearHighlight(page);
+  const at = await targetFrame(page, target);
+  const el = at && (await at.frame.frame.evaluateHandle(findTarget, at.sel).catch(() => null))?.asElement();
+  if (!el) return null;
+  let r = null;
+  try {
+    await el.evaluate(e => e.scrollIntoView({ block: 'center', inline: 'center' }));
+    if (at.frame.frame !== page.mainFrame()) await el.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => { }); // the iframe too
+    const b = await el.boundingBox(); // in the page's viewport, wherever the element is
+    const d = await el.evaluate(drawnBy).catch(() => null);
+    if (b && d) Object.assign(b, { x: b.x + d.left, y: b.y + d.top, width: b.width - d.left + d.right, height: b.height - d.top + d.bottom });
+    if (b) r = { left: b.x, top: b.y, right: b.x + b.width, bottom: b.y + b.height, width: b.width, height: b.height };
+  } catch { return null; }
+  finally { await el.dispose(); }
+  return r && page.evaluate(r => {
     if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return null;
     const box = document.createElement('div');
     box.id = '__ts_hl';
@@ -475,26 +638,103 @@ export async function highlight(page, target) {
     document.documentElement.appendChild(box);
     const pad = 96, left = Math.max(0, r.left - pad), top = Math.max(0, r.top - pad);
     return { x: left, y: top, width: Math.min(innerWidth, Math.max(r.right + pad, left + 480)) - left, height: Math.min(innerHeight, Math.max(r.bottom + pad, top + 270)) - top };
-  }, target);
+  }, r);
 }
 
 export const clearHighlight = page => page.evaluate(() => document.getElementById('__ts_hl')?.remove()).catch(() => { });
 
+const MAX_PIXEL_CONTRAST = 20;
+let PNG;
+/**
+ * Text contrast axe couldn't decide (a pseudo-element, an image or a gradient behind it, overlapping boxes), measured
+ * from pixels: the element's text is hidden, the area it covered is photographed, and the text color is compared with
+ * every background pixel there. Where even the darkest 2% pass (4.5:1, or 3:1 for large text), the item is dropped;
+ * otherwise it stays to review with the ratio measured. Text that is see-through, under opacity or filled with a
+ * gradient isn't measured. Returns the results with emptied ones left out.
+ */
+export async function pixelContrast(page, results) {
+  PNG ??= createRequire(import.meta.url)('pngjs').PNG;
+  let budget = MAX_PIXEL_CONTRAST;
+  for (const r of results.filter(r => r.id === 'color-contrast' && r.review)) {
+    const kept = [];
+    for (const n of r.nodes) {
+      const v = budget-- > 0 ? await measure(page, n.target).catch(() => null) : null;
+      if (v && v.ratio >= v.needed) continue;
+      if (v) n.summary += `\nMeasured from the screenshot, the text has a contrast of ${v.ratio.toFixed(2)}:1 against what's behind it, where ${v.needed}:1 is needed.`;
+      kept.push(n);
+    }
+    r.nodes = kept;
+  }
+  return results.filter(r => r.nodes.length);
+}
+
+async function measure(page, target) {
+  const at = await targetFrame(page, target);
+  const el = at && (await at.frame.frame.evaluateHandle(findTarget, at.sel).catch(() => null))?.asElement();
+  if (!el) return null;
+  try {
+    await el.evaluate(e => e.scrollIntoView({ block: 'center', inline: 'center' }));
+    if (at.frame.frame !== page.mainFrame()) await el.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => { });
+    // The text's color and size, and where its own text is drawn relative to the element's box; hides the text.
+    const t = await el.evaluate(e => {
+      const s = getComputedStyle(e), m = s.color.match(/[\d.]+/g);
+      if (!m || (m[3] !== undefined && +m[3] < 1) || /text/.test(s.backgroundClip + s.webkitBackgroundClip)) return null;
+      for (let n = e; n; n = n.parentElement) if (+getComputedStyle(n).opacity < 1) return null;
+      let u = null;
+      for (const c of e.childNodes) {
+        if (c.nodeType !== 3 || !c.textContent.trim()) continue;
+        const range = document.createRange(); range.selectNodeContents(c);
+        const r = range.getBoundingClientRect();
+        u = u ? { left: Math.min(u.left, r.left), top: Math.min(u.top, r.top), right: Math.max(u.right, r.right), bottom: Math.max(u.bottom, r.bottom) } : r;
+      }
+      if (!u || u.right - u.left < 1 || u.bottom - u.top < 1) return null;
+      const b = e.getBoundingClientRect(), px = parseFloat(s.fontSize), bold = +s.fontWeight >= 700;
+      e.setAttribute('data-ts-style', e.getAttribute('style') ?? '');
+      for (const [k, v] of [['color', 'transparent'], ['-webkit-text-fill-color', 'transparent'], ['text-shadow', 'none'], ['transition', 'none']]) e.style.setProperty(k, v, 'important');
+      return { fg: m.slice(0, 3).map(Number), x: u.left - b.left, y: u.top - b.top, w: u.right - u.left, h: u.bottom - u.top,
+        needed: px >= 24 || (bold && px >= 18.66) ? 3 : 4.5 };
+    });
+    if (!t) return null;
+    let shot;
+    try {
+      const b = await el.boundingBox();
+      if (!b) return null;
+      shot = await page.screenshot({ type: 'png', scale: 'css', clip: { x: b.x + t.x, y: b.y + t.y, width: t.w, height: t.h } });
+    } finally {
+      await el.evaluate(e => { const s = e.getAttribute('data-ts-style'); if (s) e.setAttribute('style', s); else e.removeAttribute('style'); e.removeAttribute('data-ts-style'); }).catch(() => { });
+    }
+    const { data } = PNG.sync.read(shot);
+    const lum = c => c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const fg = lum(t.fg), ratios = [];
+    for (let i = 0; i < data.length; i += 4) {
+      const bg = lum([data[i], data[i + 1], data[i + 2]]);
+      ratios.push((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05));
+    }
+    ratios.sort((a, b) => a - b);
+    return { ratio: ratios[Math.floor(ratios.length * 0.02)], needed: t.needed };
+  } finally { await el.dispose(); }
+}
+
 /**
  * Tags the page's controls and records how each looks unfocused, presses Tab until focus comes back to a stop it has
- * seen (or MAX_TABS), then tries the skip link. Coming back without having gone round the page is a trap. Leaves focus wherever it ends up. onStop is called after each Tab that
- * landed on an element (for the screen reader's Tab order).
+ * seen (or MAX_TABS), then tries the skip link (unless skipLink is false). Coming back without having gone round the page is a trap. Leaves focus wherever it ends up. onStop is called after each Tab that
+ * landed on an element (for the screen reader's Tab order). Focus is followed into iframes from the app's own host (any
+ * port: a chat widget served by another local app), as axe is; their controls are tagged too, and their selectors go
+ * through the iframe the way axe writes them ("#chat | button:nth-of-type(1)").
  */
-export async function tabWalk(page, onStop) {
-  const elements = await page.evaluate(() => {
-    const { look, cssPath, html, visible, FOCUSABLE } = window.__ts;
+export async function tabWalk(page, onStop, { skipLink = true } = {}) {
+  await page.evaluate(() => {
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     // Tab resumes from the last click or focus (the sequential focus navigation starting point); move it to the top.
     const start = document.createElement('span'); start.tabIndex = -1; document.body.prepend(start); start.focus(); start.blur(); start.remove();
+  });
+  // Tags one document's controls, numbered from k.
+  const tag = k => {
+    const { look, cssPath, html, visible, FOCUSABLE } = window.__ts;
     const sel = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex], [role=button], [role=link], [role=tab], ' +
       '[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=checkbox], [role=radio], [role=switch], [role=combobox], [role=slider], [role=option], [onclick]';
     const composite = ['tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'treeitem', 'gridcell', 'radio'];
-    const out = []; let k = 0;
+    const out = [];
     window.__tsBase = {};
     // An open modal <dialog> makes the rest of the page inert: only its own controls can be reached.
     const modal = document.querySelector('dialog:modal');
@@ -510,30 +750,60 @@ export async function tabWalk(page, onStop) {
       out.push({ k: k++, sel: cssPath(e), html: html(e), group: radio && e.name ? 'radio:' + e.name : '', mustReach, tabbable: e.tabIndex >= 0 });
     }
     return out;
-  });
+  };
+  const main = page.mainFrame(), host = urlOf(main)?.hostname;
+  const elements = await main.evaluate(tag, 0), tagged = [main];
+  // The app's iframes that can be reached, and theirs.
+  for (const f of (await appFrames(page)).slice(1)) {
+    const inner = await f.frame.evaluate(tag, elements.length).catch(() => null);
+    if (!inner) continue;
+    tagged.push(f.frame);
+    elements.push(...inner.map(e => ({ ...e, sel: f.prefix + e.sel })));
+  }
   const read = () => {
     const e = document.activeElement;
     if (!e || e === document.body || e === document.documentElement) return { body: true };
-    if (e.tagName === 'IFRAME') return { frame: true };
+    if (e.tagName === 'IFRAME') {
+      const r = e.getBoundingClientRect();
+      return { frame: true, sel: window.__ts.cssPath(e), top: r.top + scrollY + e.clientTop, dialog: !!e.closest('dialog, [role=dialog], [role=alertdialog]') };
+    }
     [e, e.parentElement].forEach(n => n && n.getAnimations && n.getAnimations().forEach(a => { try { a.finish(); } catch { } }));
     const r = e.getBoundingClientRect();
     const k = e.hasAttribute('data-ts-k') ? +e.getAttribute('data-ts-k') : -1;
     const now = [e, e.parentElement, ...[...e.querySelectorAll('*')].slice(0, 6)].map(n => n ? window.__ts.look(n) : '').join('#');
-    return { k, sel: window.__ts.cssPath(e), html: window.__ts.html(e), top: r.top + scrollY,
+    // A tagged control focus landed inside: one that moves focus on into itself (a conversation to its latest message).
+    const box = e.parentElement?.closest('[data-ts-k]');
+    return { k, within: box ? +box.getAttribute('data-ts-k') : -1, sel: window.__ts.cssPath(e), html: window.__ts.html(e), top: r.top + scrollY,
       visible: k < 0 || now !== window.__tsBase[k], dialog: !!e.closest('dialog, [role=dialog], [role=alertdialog]') };
   };
   // A stop is known by the tag put on it above, not its selector, which changes when the page changes around it (a
   // control removed when it loses focus gives its selector to the next).
+  // The focused element, read in the innermost of the app's iframes that has focus; { frame: true } when that is a
+  // third-party iframe, or an iframe of the app's with nothing in it focused.
+  const focused = async () => {
+    // An iframe in a dialog (a chat widget's) puts everything in it in the dialog.
+    let frame = main, prefix = '', top = 0, dialog = false;
+    for (;;) {
+      const s = frame === main ? await frame.evaluate(read) : await frame.evaluate(read).catch(() => null); // an iframe may be navigating
+      if (!s) return { frame: true };
+      if (!s.frame) return !prefix ? s : s.body ? { frame: true } : { ...s, sel: prefix + s.sel, top: s.top + top, dialog: s.dialog || dialog };
+      const h = await frame.evaluateHandle(() => document.activeElement);
+      const child = await h.asElement()?.contentFrame().catch(() => null);
+      await h.dispose();
+      if (!child || urlOf(child)?.hostname !== host) return { frame: true };
+      frame = child; prefix += s.sel + ' | '; top += s.top; dialog ||= s.dialog;
+    }
+  };
   const id = s => s.k >= 0 ? 'k' + s.k : s.sel;
   const reachedAll = () => {
-    const reached = new Set(stops.map(s => s.k));
+    const reached = new Set(stops.flatMap(s => [s.k, s.within]));
     const groups = new Set(elements.filter(e => reached.has(e.k) && e.group).map(e => e.group));
     return elements.every(e => !e.tabbable || reached.has(e.k) || (e.group && groups.has(e.group)));
   };
   const stops = []; let complete = false, trapped = null, bodies = 0, frames = 0, wrapped = false, same = 0;
   for (let i = 0; i < MAX_TABS; i++) {
     await page.keyboard.press('Tab');
-    const s = await page.evaluate(read);
+    const s = await focused();
     if (s.body) { wrapped = true; if (++bodies > 2) { complete = true; break; } continue; } // past the last stop; the next Tab starts over
     if (s.frame) { if (++frames > 30) break; continue; }
     s.wrapped = wrapped; wrapped = false;
@@ -549,8 +819,9 @@ export async function tabWalk(page, onStop) {
       // Back at a stop already seen. Having gone past the page's last stop, or through every Tab stop on the page (a
       // browser can wrap round without leaving the page), it has been round the whole page.
       if (bodies > 0 || reachedAll()) { complete = true; break; }
-      // A modal dialog keeps focus inside it on purpose; the dialog check tests that Escape or a button closes it.
-      if (stops.slice(seen).every(x => x.dialog)) break;
+      // A modal dialog keeps focus inside it on purpose; the dialog check tests that Escape or a button closes it. With
+      // the rest of the page out of reach (inert, or behind a modal <dialog>), going round the dialog is the whole walk.
+      if (stops.slice(seen).every(x => x.dialog)) { complete = reachedAll(); break; }
       trapped = { stop: s, size: stops.length - seen };
       break;
     }
@@ -558,7 +829,7 @@ export async function tabWalk(page, onStop) {
     if (onStop) await onStop(s);
   }
   if (stops.length === 0 && bodies > 0) complete = true;
-  const skip = await page.evaluate(() => {
+  const skip = !skipLink ? null : await page.evaluate(() => {
     const a = [...document.querySelectorAll('a[href^="#"]')].find(a => a.getAttribute('href').length > 1 && /skip|jump to|main content/i.test(a.textContent));
     if (!a) return null;
     const href = a.getAttribute('href'), id = decodeURIComponent(href.slice(1));
@@ -566,25 +837,36 @@ export async function tabWalk(page, onStop) {
     return { sel: window.__ts.cssPath(a), html: window.__ts.html(a), href, base: document.baseURI, targetExists: !!(document.getElementById(id) || document.getElementsByName(id)[0]) };
   });
   if (skip && skip.targetExists) {
-    const before = page.url().split('#')[0];
     await page.locator('[data-ts-skip]').focus();
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Tab');
+    // An open modal dialog (a chat window) can keep focus from the link; Enter would then press whatever has it.
+    skip.unreachable = !await page.evaluate(() => !!document.activeElement?.hasAttribute('data-ts-skip')).catch(() => true);
+  }
+  if (skip && skip.targetExists && !skip.unreachable) {
+    const before = page.url().split('#')[0];
     const probe = id => {
       const t = document.getElementById(id) || document.getElementsByName(id)[0], e = document.activeElement;
-      return { url: location.href, moved: !!t && !!e && e !== document.body && (t.contains(e) || !!(t.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)) };
+      const on = !!e && e !== document.body && e !== document.documentElement;
+      return { url: location.href, left: !on, onTarget: !!t && on && t.contains(e),
+        moved: !!t && on && (t.contains(e) || !!(t.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)) };
     };
     const id = decodeURIComponent(skip.href.slice(1));
-    let after;
-    try { after = await page.evaluate(probe, id); }
-    catch { await page.waitForLoadState(); after = await page.evaluate(probe, id); } // the link loaded another page mid-read
-    skip.moved = after.moved;
+    const read = async () => {
+      try { return await page.evaluate(probe, id); }
+      catch { await page.waitForLoadState(); return page.evaluate(probe, id); } // the link loaded another page mid-read
+    };
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100); // a script that moves focus back does so first
+    const followed = await read();
+    await page.keyboard.press('Tab');
+    const after = await read();
+    // Focus on the target, then Tab leaving the page: the target is the page's last stop (a chat launcher at the end of <body>).
+    skip.moved = after.moved || (followed.onTarget && after.left);
     // With a <base href> elsewhere, "#main" is another page's fragment, and a client router goes there.
     if (after.url.split('#')[0] !== before) { skip.opened = after.url; skip.moved = false; }
   } else if (skip) skip.moved = false;
   // Controls hidden by the walk itself (a dropdown that closes when focus leaves it) were only reachable while open.
-  const gone = await page.evaluate(() => [...document.querySelectorAll('[data-ts-k]')].filter(e => !window.__ts.visible(e)).map(e => +e.getAttribute('data-ts-k'))).catch(() => []);
-  await page.evaluate(() => document.querySelectorAll('[data-ts-k], [data-ts-skip]').forEach(e => { e.removeAttribute('data-ts-k'); e.removeAttribute('data-ts-skip'); })).catch(() => { });
+  const gone = (await Promise.all(tagged.map(f => f.evaluate(() => [...document.querySelectorAll('[data-ts-k]')].filter(e => !window.__ts.visible(e)).map(e => +e.getAttribute('data-ts-k'))).catch(() => [])))).flat();
+  await Promise.all(tagged.map(f => f.evaluate(() => document.querySelectorAll('[data-ts-k], [data-ts-skip]').forEach(e => { e.removeAttribute('data-ts-k'); e.removeAttribute('data-ts-skip'); })).catch(() => { })));
   return { elements, stops, complete, trapped, skip, gone };
 }
 
@@ -619,7 +901,7 @@ export function analyzeWalk(walk) {
     add('ts-focus-order', cur, `Tab moved focus up ${Math.round(prev.top - cur.top)} px, from ${prev.sel} to this element. Check that this order matches how the page reads.`, true);
   }
   const skip = walk.skip;
-  if (skip && (!skip.targetExists || !skip.moved))
+  if (skip && !skip.unreachable && (!skip.targetExists || !skip.moved))
     add('ts-skip-link', skip, skip.opened
       ? `Following the link to ${skip.href} opened ${skip.opened} instead of moving on this page: "#…" resolves against the page's base URL (${skip.base}), and a client router such as Blazor's then navigates there. ` +
         'Stop the navigation and move focus to the target in code (tabindex="-1" on it, then focus()).'
@@ -631,40 +913,52 @@ export function analyzeWalk(walk) {
 
 /**
  * Finds the dialog now open (null when there is none), checks focus moved into it, Tabs through a modal one to see
- * focus stay inside, then presses Escape. The page is left changed (the dialog closed, if it could).
+ * focus stay inside, then presses Escape. The page is left changed (the dialog closed, if it could). With dialogs open
+ * in the page and in an app's iframe (a chat window, and a dialog the chat opened), the iframe's is the one checked:
+ * the innermost. In an iframe, focus outside its document counts as on the page's element that has it.
  */
 export async function dialogCheck(page) {
-  const d = await page.evaluate(() => {
+  const open = () => [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].some(window.__ts.visible);
+  const at = (await inFrames(page, open)).filter(f => f.value).pop();
+  if (!at) return null;
+  const { frame, prefix } = at, inner = !!prefix;
+  const d = await frame.evaluate(inner => {
     const { cssPath, html, visible, FOCUSABLE } = window.__ts;
     const dlg = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].filter(visible).pop();
     if (!dlg) return null;
     dlg.setAttribute('data-ts-dlg', '1');
     const modal = dlg.getAttribute('aria-modal') === 'true' || dlg.matches(':modal');
     const name = (dlg.getAttribute('aria-label') || (dlg.getAttribute('aria-labelledby') && document.getElementById(dlg.getAttribute('aria-labelledby'))?.innerText) || '').trim();
-    return { sel: cssPath(dlg), html: html(dlg), name, modal, focusInside: dlg.contains(document.activeElement), hasFocusable: !!dlg.querySelector(FOCUSABLE) };
-  });
+    return { sel: cssPath(dlg), html: html(dlg), name, modal, focusInside: dlg.contains(document.activeElement) && (!inner || document.hasFocus()), hasFocusable: !!dlg.querySelector(FOCUSABLE) };
+  }, inner);
   if (!d) return null;
+  d.sel = prefix + d.sel;
+  // Focus on the page's own element (not an iframe, not the page itself): its selector; else null.
+  const onPage = () => page.evaluate(() => { const e = document.activeElement; return !e || e === document.body || e === document.documentElement || e.tagName === 'IFRAME' ? null : window.__ts.cssPath(e); });
   d.escapedTo = null;
   if (d.modal && d.hasFocusable) {
     for (let i = 0; i < 15 && !d.escapedTo; i++) {
       await page.keyboard.press('Tab');
-      d.escapedTo = await page.evaluate(() => {
+      const s = await frame.evaluate(inner => {
         const e = document.activeElement, dlg = document.querySelector('[data-ts-dlg]');
-        return !dlg || !e || e === document.body || e === document.documentElement || dlg.contains(e) ? null : window.__ts.cssPath(e);
-      });
+        if (inner && !document.hasFocus()) return { out: true };
+        return { sel: !dlg || !e || e === document.body || e === document.documentElement || dlg.contains(e) ? null : window.__ts.cssPath(e) };
+      }, inner);
+      d.escapedTo = s.out ? await onPage() : s.sel && prefix + s.sel;
     }
   }
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  const after = await page.evaluate(() => {
+  const after = await frame.evaluate(inner => {
     const dlg = document.querySelector('[data-ts-dlg]'), e = document.activeElement;
     const r = dlg && dlg.isConnected ? dlg.getBoundingClientRect() : null;
     const open = !!r && r.width > 0 && r.height > 0 && getComputedStyle(dlg).visibility !== 'hidden' && !(dlg.tagName === 'DIALOG' && !dlg.open);
     dlg?.removeAttribute('data-ts-dlg');
-    return { open, lost: !e || e === document.body || e === document.documentElement || (!!dlg && dlg.contains(e)) };
-  });
+    return { open, out: inner && !document.hasFocus(), lost: !e || e === document.body || e === document.documentElement || (!!dlg && dlg.contains(e)) };
+  }, inner).catch(() => ({ open: false, out: true })); // the iframe went with the dialog (a chat window closed)
   d.closed = !after.open;
-  d.focusLost = d.closed && after.lost;
+  // Focus that left the iframe is lost only if the page has it on nothing.
+  d.focusLost = d.closed && (after.out ? !await onPage() && (await focusedDoc(page)).body : after.lost);
   return d;
 }
 
@@ -743,7 +1037,22 @@ export async function axTree(cdp, maxNodes = 5000) {
 
 /** The AX node of the focused element (for the Tab order), or null. */
 export async function focusedAxNode(cdp) {
-  const { result } = await cdp.send('Runtime.evaluate', { expression: 'document.activeElement' });
+  let { result } = await cdp.send('Runtime.evaluate', { expression: 'document.activeElement' });
+  // Focus inside an iframe: its document's focused element (for an iframe the page's own process renders; another
+  // site's iframe gives the iframe's node).
+  for (let i = 0; i < 5 && result?.objectId && result.className === 'HTMLIFrameElement'; i++) {
+    const inner = await (async () => {
+      const { node } = await cdp.send('DOM.describeNode', { objectId: result.objectId });
+      if (!node.contentDocument) return null;
+      const { object: doc } = await cdp.send('DOM.resolveNode', { backendNodeId: node.contentDocument.backendNodeId });
+      const { result: e } = await cdp.send('Runtime.callFunctionOn', { objectId: doc.objectId, functionDeclaration: 'function () { return this.activeElement; }' });
+      await cdp.send('Runtime.releaseObject', { objectId: doc.objectId }).catch(() => { });
+      return e?.className === 'HTMLBodyElement' ? null : e;
+    })().catch(() => null);
+    if (!inner?.objectId) break;
+    await cdp.send('Runtime.releaseObject', { objectId: result.objectId }).catch(() => { });
+    result = inner;
+  }
   if (!result?.objectId) return null;
   try {
     const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
@@ -753,7 +1062,7 @@ export async function focusedAxNode(cdp) {
     // focus whatever its aria-hidden, so the page is asked; Tab lands on it while screen readers are told to skip it.
     const rec = pruneNode(n);
     if (n.ignored) rec.ignored = (n.ignoredReasons || []).map(r => r.name).filter(Boolean);
-    const { result: hidden } = await cdp.send('Runtime.evaluate', { expression: `!!document.activeElement?.closest('[aria-hidden="true"]')`, returnByValue: true });
+    const { result: hidden } = await cdp.send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: `function () { return !!this.closest('[aria-hidden="true"]'); }`, returnByValue: true });
     if (hidden?.value) rec.ariaHidden = true;
     return rec;
   } finally {

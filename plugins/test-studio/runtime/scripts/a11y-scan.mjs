@@ -19,9 +19,12 @@ import { layoutOf } from './layout.mjs';
 import { changesData, describeStep, looksDestructive, mayChangeData, replaySteps, stepLocator } from './click-steps.mjs';
 import {
   INIT_SCRIPT, readLive, runAxe, runScannerChecks, textCheck, reflowCheck, drawOverlay, rectsFor, highlight, clearHighlight,
-  tabWalk, analyzeWalk, dialogCheck, analyzeDialog, toResults, axTree, focusedAxNode,
+  tabWalk, analyzeWalk, dialogCheck, analyzeDialog, toResults, axTree, focusedAxNode, inFrames, focusedDoc, pixelContrast,
 } from './a11y-checks.mjs';
-import { hasMedia, labelInName, fieldContrast, hoverContent, focusObscured, statusMessages, unheardMessages, orientationCheck } from './audit-checks.mjs';
+import {
+  hasMedia, labelInName, fieldContrast, hoverContent, focusObscured, statusMessages, unheardMessages, orientationCheck, markupChecks, movingContent,
+  flashes, focusShot, focusIndicator, errorMessages, pageFacts, acrossPages,
+} from './audit-checks.mjs';
 import { bringToFront } from './windows.mjs';
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa', 'best-practice'];
@@ -71,6 +74,10 @@ const shotKeys = new Map(); // issue key → screenshot file, so each failing el
 let shots = 0, issueCount = 0;
 const layoutClicked = new Set();
 const dialogsSeen = new Set();
+// The audit's: each page's facts for the checks across pages, and how many stops of a Tab walk get their focus
+// indicator photographed.
+const facts = [];
+const MAX_FOCUS_SHOTS = 30;
 
 // chrome or msedge (installed channels), or Playwright's own chromium, firefox or webkit. run-scan.mjs turns the keyboard
 // and tree checks off for firefox and webkit: they need the DevTools Protocol.
@@ -139,8 +146,11 @@ const showsSomething = () => page.evaluate(() => {
   return !!(document.body?.innerText || '').replace(banner?.innerText ?? '', '').trim();
 }).catch(() => false);
 
-/** Visible, enabled controls that act on the page itself, tagged data-ts-i; the key (role|name|nth) finds one again after a reload. */
-const candidates = () => page.evaluate(() => {
+/**
+ * Visible, enabled controls that act on the page itself, tagged data-ts-i; the key (role|name|nth) finds one again after
+ * a reload. Those in the app's iframes (a chat widget's) too, their keys and groups starting with the iframe's selector.
+ */
+const controlsIn = () => {
   document.querySelectorAll('[data-ts-i]').forEach(e => e.removeAttribute('data-ts-i'));
   const sel = 'button, input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], ' +
     'summary, a[href], [role=button], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=switch], ' +
@@ -241,16 +251,21 @@ const candidates = () => page.evaluate(() => {
     for (const m of list) if (m.c.current || kept++ >= 2) out.splice(out.indexOf(m.c), 1);
   }
   return out;
-}).catch(() => []);
+};
+const candidates = () => inFrames(page, controlsIn).then(per => per.flatMap(f => f.value.map(c =>
+  ({ ...c, key: f.prefix + c.key, group: c.group && f.prefix + c.group, prefix: f.prefix, frame: f.frame })))).catch(() => []);
 const stepOf = c => c.name ? `Click ${c.role} “${c.name}”` : `Click unnamed ${c.role}`;
-const untag = () => page.evaluate(() => document.querySelectorAll('[data-ts-i]').forEach(e => e.removeAttribute('data-ts-i'))).catch(() => { });
+const untag = () => inFrames(page, () => document.querySelectorAll('[data-ts-i]').forEach(e => e.removeAttribute('data-ts-i'))).catch(() => { });
 
 function clickable(pagePath) {
   return c => {
     if (signOut.test(c.name)) return skip(`${stepOf(c)}: it would end the session`);
     if (keepDestructiveGuard && looksDestructive(c.name)) return skip(`${stepOf(c)} on ${pagePath}: controls that look destructive are never clicked`);
     // An option's name is a value to pick (a record's title), not an action: "Restore Agent" is a product.
-    if (!allowDataChanges && (c.submit || (c.role !== 'option' && mayChangeData(c.name)))) return skip(`${stepOf(c)} on ${pagePath}: the scan is read-only for this app`);
+    // Even where data changes are allowed, which only lets the scan replay what discovery sent (a chat question), the
+    // crawl itself never submits or clicks what may change data: a chat's feedback, transcript email or live agent.
+    if (c.submit || (c.role !== 'option' && mayChangeData(c.name)))
+      return skip(`${stepOf(c)} on ${pagePath}: ${allowDataChanges ? 'the crawl never clicks controls that may change data' : 'the scan is read-only for this app'}`);
     // Header, navigation and footer controls repeat on every page; click them on the first page only.
     if (c.layout) { if (layoutClicked.has(c.key)) return false; layoutClicked.add(c.key); }
     return true;
@@ -259,16 +274,17 @@ function clickable(pagePath) {
 
 // The control the last click() was on: whether it takes focus, its selector and markup.
 let lastClicked = null;
-const focusOnPage = () => page.evaluate(() => { const a = document.activeElement; return !a || a === document.body || a === document.documentElement; }).catch(() => false);
+// In an iframe of the app's, on that iframe's document.
+const focusOnPage = () => focusedDoc(page).then(f => f.body).catch(() => false);
 
 /** Finds the control again by key and clicks it; null on success or the error. */
 async function click(candidate) {
   const current = (await candidates()).find(c => c.key === candidate.key);
   if (!current) return 'no longer on the page';
-  const control = page.locator(`[data-ts-i="${current.i}"]`);
+  const control = current.frame.locator(`[data-ts-i="${current.i}"]`);
   // For the focus check after the click: a control that takes focus should keep it, or hand it on.
-  lastClicked = await control.evaluate(e => ({ focusable: e.tabIndex >= 0 && !e.disabled, sel: window.__ts.cssPath(e), html: window.__ts.html(e),
-    href: e.tagName === 'A' ? e.getAttribute('href') : null })).catch(() => null);
+  lastClicked = await control.evaluate((e, prefix) => ({ focusable: e.tabIndex >= 0 && !e.disabled, sel: prefix + window.__ts.cssPath(e), html: window.__ts.html(e),
+    href: e.tagName === 'A' ? e.getAttribute('href') : null }), current.prefix).catch(() => null);
   try { await control.click({ timeout: 5000 }); return null; }
   catch (e) { return plainError(e.message); }
 }
@@ -282,7 +298,7 @@ async function replay(steps) {
 // make markup differ.
 const tableRow = /\b(tr|[a-z][a-z0-9-]*\[role=(?:row|option)\]):nth-of-type\(\d+\)/g;
 const issueKey = (id, n, at = n.key ?? n.target) => at.match(tableRow) ? id + '\n' + at.replace(tableRow, '$1')
-  : id + '\n' + at + '\n' + n.html.replace(/\s+/g, ' ').trim().replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '');
+  : id + '\n' + at + '\n' + (n.sameName ? '' : n.html).replace(/\s+/g, ' ').trim().replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '');
 
 /**
  * Highlights and photographs each failing element, and each element to review, the first time it's seen, setting
@@ -339,12 +355,12 @@ async function capture(pagePath, title, steps, url, snap, events = []) {
   const axe = await runAxe(page, AXE_TAGS);
   if (axe.missing) throw new Error('axe-core didn\'t load into the page. Run npm install in the workspace.');
   raw.axeVersion = axe.version;
-  state.results.push(...axe.results);
+  state.results.push(...await pixelContrast(page, axe.results));
   state.passes = axe.passes;
   state.results.push(...await runScannerChecks(page).catch(() => []));
   if (audit) {
-    state.results.push(...toResults([...await labelInName(page), ...await fieldContrast(page)]));
-    state.checked.push('label-in-name', 'field-contrast');
+    state.results.push(...toResults([...await labelInName(page), ...await fieldContrast(page), ...await markupChecks(page)]));
+    state.checked.push('label-in-name', 'field-contrast', 'markup');
     if (await hasMedia(page)) raw.media = true;
   }
   if (checks.tree) {
@@ -370,7 +386,7 @@ async function addFindings(state, findings) {
  * it, so the same element is one issue in every state; the selector stays the one shown and used.
  */
 async function addKeys(results) {
-  const nodes = results.flatMap(r => r.nodes).filter(n => !/ >>> | \| /.test(n.target));
+  const nodes = results.flatMap(r => r.nodes).filter(n => !n.key && !/ >>> | \| /.test(n.target));
   if (!nodes.length) return;
   const keys = await page.evaluate(targets => targets.map(t => {
     try { const e = document.querySelector(t); return e ? window.__ts.cssPath(e, true, true) : null; } catch { return null; }
@@ -428,16 +444,23 @@ async function uiCheck(state) {
   await addFindings(state, findings);
 }
 
-/** Tab walk on the page as loaded, with each stop's accessibility node for the screen reader's Tab order. */
-async function keyboard(state) {
-  if (audit) report('Tab walk');
+/**
+ * Tab walk on the page as loaded, or on a dialog the crawl opened (without the skip link: the page's, tried on the page
+ * as loaded), with each stop's accessibility node for the screen reader's Tab order.
+ */
+async function keyboard(state, inDialog = false) {
+  if (audit) report(inDialog ? 'Tab walk in the dialog' : 'Tab walk');
   const order = [], extra = [];
   const start = page.url();
-  // In an audit, each stop is also checked for being hidden under something fixed (2.4.11), and the page for having
-  // changed when focus arrived (3.2.1).
+  // In an audit, each stop is also checked for being hidden under something fixed (2.4.11), the page for having
+  // changed when focus arrived (3.2.1), and the stop before for its focus indicator's contrast (1.4.11), now that
+  // focus has left it.
+  let shot = null, shotsTaken = 0;
   const onStop = async s => {
     if (checks.tree) { const n = await focusedAxNode(cdp).catch(() => null); if (n) order.push(n); }
     if (!audit) return;
+    if (shot) { const weak = await focusIndicator(page, shot).catch(() => null); shot = null; if (weak && !extra.some(x => x.target === weak.target)) extra.push(weak); }
+    if (shotsTaken++ < MAX_FOCUS_SHOTS) shot = await focusShot(page).catch(() => null);
     const hidden = await focusObscured(page);
     if (hidden && !extra.some(x => x.target === hidden.sel))
       extra.push({ id: 'ts-focus-obscured', review: false, target: hidden.sel, html: hidden.html, summary: `With focus on it, ${hidden.by} covered all of it.` });
@@ -445,9 +468,10 @@ async function keyboard(state) {
       extra.push({ id: 'ts-focus-change', review: false, target: s.sel, html: s.html, summary: `Tabbing onto it went to ${relativePath(page.url()) ?? page.url()}.` });
   };
   let walk;
-  try { walk = await tabWalk(page, checks.tree || audit ? onStop : null); }
+  try { walk = await tabWalk(page, checks.tree || audit ? onStop : null, { skipLink: !inDialog }); }
   catch (e) { process.stderr.write(`keyboard check on ${state.pagePath} failed: ${plainError(e.message)}\n`); return; }
-  if (walk.complete) state.checked.push('keyboard', ...(audit ? ['focus-obscured', 'on-focus'] : []));
+  finally { await shot?.el.dispose().catch(() => { }); }
+  if (walk.complete) state.checked.push('keyboard', ...(audit ? ['focus-obscured', 'on-focus', 'focus-contrast'] : []));
   if (order.length) { state.tabOrderFile = `tab-${String(state.id).padStart(3, '0')}.json`; writeFileSync(join(outDir, state.tabOrderFile), JSON.stringify(order)); }
   await addFindings(state, [...analyzeWalk(walk), ...extra]);
 }
@@ -460,8 +484,10 @@ async function keyboard(state) {
 async function auditPage(state, reach) {
   if (await reach()) return false;
   const findings = [];
-  if (!device) { report('hover check'); findings.push(...await hoverContent(page)); state.checked.push('hover'); }
-  else { report('orientation check'); findings.push(...await orientationCheck(page, VIEWPORT, settle)); state.checked.push('orientation'); }
+  if (!device) {
+    report('hover check'); findings.push(...await hoverContent(page)); state.checked.push('hover');
+    report('motion check'); findings.push(...await movingContent(page), ...flashes(await watchFrames())); state.checked.push('motion');
+  } else { report('orientation check'); findings.push(...await orientationCheck(page, VIEWPORT, settle)); state.checked.push('orientation'); }
   if (allowDataChanges) {
     report('list check');
     const lists = Math.min(5, await page.locator('select:visible').count().catch(() => 0));
@@ -478,9 +504,103 @@ async function auditPage(state, reach) {
         findings.push({ id: 'ts-input-change', review: false, target: next.sel, html: next.html, summary: `Choosing another option went to ${relativePath(page.url()) ?? page.url()}.` });
     }
     state.checked.push('input-change');
+    report('shortcut check');
+    if (!await reach()) { const k = await characterKeys(reach); findings.push(...k.findings); if (k.checked) state.checked.push('shortcuts'); }
+    report('error message check');
+    if (!await reach()) { const m = await errorMessages(page, settle); findings.push(...m.findings); if (m.reacted) state.checked.push('error-messages'); }
   }
   await addFindings(state, findings);
   return true;
+}
+
+/** The page shows no change for 400 ms with nothing done: then a change after a key or a press is that action's. */
+async function still() {
+  const a = fingerprint(await snapshot());
+  await page.waitForTimeout(400);
+  return a === fingerprint(await snapshot());
+}
+
+/**
+ * 2.1.4 Character Key Shortcuts, only where data changes are allowed (a shortcut may save or delete): single keys
+ * pressed with nothing focused. One that moves focus, changes the page or goes elsewhere is a shortcut to review.
+ * Not checked on a page that keeps changing by itself.
+ */
+async function characterKeys(reach) {
+  const findings = [];
+  if (!await still()) return { findings, checked: false };
+  for (const key of ['?', '/', 'j', 'k', 'n', 'g', 's', 'c', 'h', 'x']) {
+    if (findings.length >= 3 || stopRequested) break;
+    await page.evaluate(() => { const a = document.activeElement; if (a && a !== document.body) a.blur(); }).catch(() => { });
+    const before = fingerprint(await snapshot()), url = page.url();
+    await page.keyboard.press(key);
+    await page.waitForTimeout(300);
+    // Only a new address is waited for: a page that keeps changing (a timer, an animation) would hold every key to the cap.
+    if (pathOf(page.url()) !== pathOf(url)) await settle();
+    const went = pathOf(page.url()) !== pathOf(url) ? page.url() : null;
+    const focused = await page.evaluate(() => {
+      const a = document.activeElement;
+      return a && a !== document.body && a !== document.documentElement ? { sel: window.__ts.cssPath(a), html: window.__ts.html(a) } : null;
+    }).catch(() => null);
+    if (!went && !focused && fingerprint(await snapshot()) === before) continue;
+    findings.push({ id: 'ts-character-key', review: true, target: focused?.sel ?? 'body', html: focused?.html ?? '<body>',
+      summary: `Pressing “${key}” with nothing focused ${went ? `went to ${relativePath(went) ?? went}` : focused ? 'moved focus here' : 'changed the page'}. ` +
+        'If it\'s a keyboard shortcut, check it can be turned off or changed, or works only while its control has focus.' });
+    if (await reach()) break;
+  }
+  return { findings, checked: true };
+}
+
+/**
+ * 2.5.2 Pointer Cancellation: up to 8 controls the crawl would click, pressed with the mouse and, before letting go,
+ * moved off (which cancels a click). One that changed the page on the press acts on the down-event. Not checked on a
+ * page that keeps changing by itself.
+ */
+async function pointerDown(list, reach) {
+  const findings = [];
+  let fresh = false;
+  if (await reach() || !await still()) return null;
+  fresh = true;
+  for (const c of list.slice(0, 8)) {
+    if (stopRequested) break;
+    if (!fresh) { if (await reach()) break; fresh = true; }
+    const current = (await candidates()).find(x => x.key === c.key);
+    const control = current && current.frame.locator(`[data-ts-i="${current.i}"]`);
+    await control?.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => { });
+    const box = control && await control.boundingBox().catch(() => null);
+    if (!box) continue;
+    const info = await control.evaluate((e, prefix) => ({ sel: prefix + window.__ts.cssPath(e), html: window.__ts.html(e) }), current.prefix).catch(() => null);
+    const before = fingerprint(await snapshot()), url = page.url();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(300);
+    const went = pathOf(page.url()) !== pathOf(url);
+    const changed = went || fingerprint(await snapshot()) !== before;
+    await page.mouse.move(1, 1, { steps: 3 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    if (pathOf(page.url()) !== pathOf(url)) await settle();
+    if (changed || pathOf(page.url()) !== pathOf(url) || fingerprint(await snapshot()) !== before) fresh = false;
+    if (changed && info) findings.push({ id: 'ts-pointer-down', review: true, target: info.sel, html: info.html,
+      summary: `Pressing the mouse button on it ${went ? 'went to another page' : 'changed the page'} before the button was let go. ` +
+        'Check the action happens on release, or moving off before letting go cancels it, or it can be undone.' });
+  }
+  return { findings, checked: true };
+}
+
+/** About 2 s of the viewport as small screenshots, for the flash check: through the DevTools Protocol at a quarter size where there is one. */
+async function watchFrames(ms = 2000) {
+  const vp = page.viewportSize() ?? VIEWPORT, frames = [];
+  const scroll = await page.evaluate(() => [scrollX, scrollY]).catch(() => [0, 0]);
+  const end = Date.now() + ms;
+  while (Date.now() < end && frames.length < 80) {
+    let png = null;
+    if (cdp) png = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: scroll[0], y: scroll[1], width: vp.width, height: vp.height, scale: 0.25 } })
+      .then(r => Buffer.from(r.data, 'base64')).catch(() => null);
+    png ??= await page.screenshot({ type: 'png', scale: 'css' }).catch(() => null);
+    if (!png) break;
+    frames.push({ t: Date.now(), png, cssWidth: vp.width });
+  }
+  return frames;
 }
 
 async function scanPage(target) {
@@ -552,6 +672,7 @@ async function scanPage(target) {
   layouts.set(initialLayout, (layouts.get(initialLayout) || 0) + 1);
   let sameLayout = 0, sameLayoutExample = null;
   const loaded = await capture(where, target.title || await page.title(), target.view ? target.steps.clicks.map(describeStep) : [], page.url(), initialSnap);
+  if (audit && !target.view) facts.push({ state: loaded, facts: await pageFacts(page) });
   if (viewFocus) await addFindings(loaded, [{ id: 'ts-focus-lost', review: false, target: viewFocus.sel, html: viewFocus.html,
     summary: `After ${describeStep(opener).replace(/^Click/, 'clicking')}, the page showed “${target.view}” and focus went to the page itself.` }]);
   if (placeholder) await addFindings(loaded, [{ id: 'ts-placeholder-link', review: false, target: placeholder.sel, html: placeholder.html,
@@ -585,6 +706,13 @@ async function scanPage(target) {
   };
   const queue = initial.filter(clickable(where)).filter(firstClicks).map(c => [c]);
   if (audit && queue.length) loaded.checked.push('status-messages');
+  // 2.5.2, with a mouse: the controls the crawl clicks first, pressed without letting go.
+  if (audit && !device && queue.length && !stopRequested) {
+    report('pointer check');
+    const pressed = await pointerDown(queue.map(p => p[0]), reach).catch(() => null);
+    if (pressed) { await addFindings(loaded, pressed.findings); if (pressed.checked) loaded.checked.push('pointer-cancel'); }
+    dirty = true;
+  }
 
   while (queue.length && !stopRequested) {
     const path = queue.shift();
@@ -656,7 +784,13 @@ async function scanPage(target) {
       const d = await dialogCheck(page).catch(() => null);
       if (d) {
         state.events.push({ type: 'dialog', text: d.name || '' });
-        if (!dialogsSeen.has(state.pagePath + '\n' + d.sel)) { dialogsSeen.add(state.pagePath + '\n' + d.sel); await addFindings(state, analyzeDialog(d)); }
+        if (!dialogsSeen.has(state.pagePath + '\n' + d.sel)) {
+          dialogsSeen.add(state.pagePath + '\n' + d.sel);
+          await addFindings(state, analyzeDialog(d));
+          // The dialog's own Tab order, focus and traps (a chat widget's, in its iframe): opened again, as Escape may have
+          // closed it.
+          if (!stopRequested && !await reach() && await replay(path)) await keyboard(state, true);
+        }
       }
     }
   }
@@ -680,6 +814,12 @@ try {
     }
   }
   if (stopRequested) raw.stopped = true; // a stop during the last page cut it short too
+  // The audit's checks that compare the pages checked: titles, and navigation, names and help kept the same.
+  if (audit) {
+    const { found, checked } = acrossPages(facts);
+    for (const { state, finding } of found) state.results.push(...toResults([finding]));
+    for (const f of facts) f.state.checked.push(...checked);
+  }
 } catch (e) {
   process.stderr.write(`Scan failed: ${plainError(e.message)}\n`);
   exitCode = 1;

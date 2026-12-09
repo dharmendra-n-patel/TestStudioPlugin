@@ -66,7 +66,7 @@ npm --version
 
 ### Playwright and axe-core
 
-The plugin pins `@playwright/test` and `axe-core` in `runtime/package.json`. The first discovery, sign-in, scan or
+The plugin pins `@playwright/test`, `axe-core` and `pngjs` in `runtime/package.json`. The first discovery, sign-in, scan or
 audit runs `npm install` in the plugin's `runtime/` folder (about 10 MB, about a minute), so that first run needs
 access to the npm registry. Each plugin version has its own copy, so the first run after an update installs them
 again. Playwright drives the installed Chrome or Edge, so no browser is downloaded for that.
@@ -257,7 +257,7 @@ Scans are compared only when the app's URL, the standard, the browser engine and
 | `excludeRoutes` | `[]` | Paths never discovered, scanned or clicked through to, such as `"/admin/*"`. |
 | `standard` | `"Wcag22AA"` | `"Wcag21AA"` counts only WCAG 2.1 A and AA failures. |
 | `browser` | `"chrome"` | `"msedge"` uses Edge. Scans also run in `"firefox"` or `"webkit"`, without the keyboard checks and the accessibility tree; discovery and sign-in need Chrome or Edge. |
-| `allowDataChanges` | `false` | Lets scans click controls that change data (Save, Submit and the like), and discovery send one marked message in a chat box, which it deletes afterwards. Only on a localhost URL. Controls that look destructive (Delete, Remove) are never clicked, either way. |
+| `allowDataChanges` | `false` | Lets discovery send one marked message in a chat box (an app's iframe included), which it deletes afterwards where it can, and scans replay that message to check what the app shows once it answers. Scans never click controls that change data themselves (Save, Submit, Send and the like). An audit also chooses options in lists, presses single keys with nothing focused, and types wrong values into required and formatted fields (without submitting), to check what changes the page, single-key shortcuts and error messages. Only on a localhost URL. Controls that look destructive (Delete, Remove) are never clicked, either way. |
 | `checks` | all `true` | `crawl` (clicking through controls), `keyboard` (Tab order and focus), `uiCheck` (zoom, reflow, text spacing), `tree` (saving the accessibility tree). |
 | `appName` | the URL's host | The app's name, as in column B of the tracking spreadsheet: in the reports' headings and file names, and on the director's summary. |
 | `area` | none | The part of the app this repo's runs cover (Bot, Admin, Online...), in the reports' headings and file names. `--area` overrides it for one run. |

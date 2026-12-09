@@ -6,13 +6,17 @@
 // A step with `fill` types that text into the element instead of clicking it ({{run}} becomes this process's marker),
 // as discovery does to send a message in a chat box. It changes data, so only apps that allow that get one.
 //   { css: 'textarea[placeholder="Send a message..."]', nth: 0, label: 'Send a message...', fill: '{{run}} Hello' }
+// A step on an element in an iframe (one from the app's own host, such as a chat widget's) has `frame`: the selectors of
+// the iframes leading to it, outermost first. Without it, the step is on the page itself.
+//   { css: 'button', text: 'Leave feedback', nth: 0, label: 'Leave feedback', frame: ['#iu-chat-dialog-iframe'] }
 
 /** This process's test-data marker, as generated tests make theirs ('TS' and six characters). */
 export const runMarker = 'TS' + Date.now().toString(36).slice(-6);
 
 /** The element a step clicks. */
 export function stepLocator(page, step) {
-  const all = step.text ? page.locator(step.css).filter({ hasText: step.text }) : page.locator(step.css);
+  const root = (step.frame ?? []).reduce((r, sel) => r.frameLocator(sel), page);
+  const all = step.text ? root.locator(step.css).filter({ hasText: step.text }) : root.locator(step.css);
   return all.nth(step.nth ?? 0);
 }
 

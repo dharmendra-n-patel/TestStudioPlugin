@@ -34,6 +34,39 @@
   ],
   "orientation": [
    "1.3.4"
+  ],
+  "markup": [
+   "1.3.3",
+   "1.3.5",
+   "2.4.6",
+   "2.5.1",
+   "2.5.7",
+   "3.3.8"
+  ],
+  "focus-contrast": [
+   "1.4.11"
+  ],
+  "motion": [
+   "2.2.2",
+   "2.3.1"
+  ],
+  "shortcuts": [
+   "2.1.4"
+  ],
+  "pointer-cancel": [
+   "2.5.2"
+  ],
+  "error-messages": [
+   "3.3.1",
+   "3.3.3"
+  ],
+  "consistency": [
+   "3.2.3",
+   "3.2.4",
+   "3.2.6"
+  ],
+  "multiple-ways": [
+   "2.4.5"
   ]
  },
  "rules": {
@@ -369,6 +402,204 @@
    "tags": [
     "wcag21aa",
     "wcag134"
+   ]
+  },
+  "ts-input-purpose": {
+   "source": "audit",
+   "help": "Fields that ask about the user should say what they ask for",
+   "description": "A field whose label asks for the user's own details (name, email, phone, address) has no autocomplete token, so browsers and assistive technology can't fill it in or show a familiar icon. Add the autocomplete value for what it asks.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/identify-input-purpose.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag21aa",
+    "wcag135"
+   ]
+  },
+  "ts-sensory": {
+   "source": "audit",
+   "help": "Instructions shouldn't rely on color, shape, place or sound alone",
+   "description": "An instruction points to something by its color, shape, place on the screen or a sound. People who can't see or hear it, or use a screen reader that reads in another order, can't follow it. Name the thing too (its label or text).",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/sensory-characteristics.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2a",
+    "wcag133"
+   ]
+  },
+  "ts-auth": {
+   "source": "audit",
+   "help": "Signing in shouldn't depend on remembering or retyping",
+   "description": "A password or code field refuses paste or turns away password managers, or a CAPTCHA is part of the step. People who can't remember or transcribe a password depend on paste and password managers; a test of transcribing or puzzle-solving needs another way through.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html",
+   "impact": "serious",
+   "tags": [
+    "wcag22aa",
+    "wcag338"
+   ]
+  },
+  "ts-heading-label": {
+   "source": "audit",
+   "help": "Headings and labels should describe what they introduce",
+   "description": "A heading or label still has placeholder text (\"Heading\", \"Field 1\"), or two headings in a row say the same. Headings and labels are how people scan a page and find fields; each should say what its section or field is.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/headings-and-labels.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2aa",
+    "wcag246"
+   ]
+  },
+  "ts-dragging": {
+   "source": "audit",
+   "help": "What dragging does should also work without dragging",
+   "description": "An element can be dragged. People who can't hold a button down while moving (tremors, a head pointer, voice control) need another way: single clicks or taps, such as Move up and Move down buttons.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag22aa",
+    "wcag257"
+   ]
+  },
+  "ts-gesture": {
+   "source": "audit",
+   "help": "Gestures should also work with single taps",
+   "description": "An element handles touch gestures itself (touch-action: none): a swipe, a pinch or a drawn path. Anything it does needs a way with single taps or clicks too.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/pointer-gestures.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag21a",
+    "wcag251"
+   ]
+  },
+  "ts-moving": {
+   "source": "audit",
+   "help": "Moving content should be possible to pause",
+   "description": "Something moves by itself for more than 5 seconds (an animation, a video, a carousel). Movement distracts people with attention or reading difficulties; give a way to pause, stop or hide it.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag222"
+   ]
+  },
+  "ts-flashing": {
+   "source": "audit",
+   "help": "Nothing should flash more than three times a second",
+   "description": "Part of the page got brighter and darker again more than three times in a second, with nothing touched. Flashing can cause seizures.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html",
+   "impact": "critical",
+   "tags": [
+    "wcag2a",
+    "wcag231"
+   ]
+  },
+  "ts-focus-contrast": {
+   "source": "audit",
+   "help": "Focus indicators should have 3:1 contrast",
+   "description": "Compared before and after focus, what shows the focus (an outline, a change of color) doesn't reach 3:1 against what it covers along a full side of the control, so people with low vision may not see where focus is.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html",
+   "impact": "serious",
+   "tags": [
+    "wcag21aa",
+    "wcag1411"
+   ]
+  },
+  "ts-character-key": {
+   "source": "audit",
+   "help": "Single-key shortcuts should be possible to turn off",
+   "description": "Pressing a single letter, number or symbol key with nothing focused did something. Speech-input users trigger such shortcuts by accident when they say words; they must be possible to turn off or change, or work only while their control has focus.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/character-key-shortcuts.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag21a",
+    "wcag214"
+   ]
+  },
+  "ts-pointer-down": {
+   "source": "audit",
+   "help": "Actions should happen on release, not on press",
+   "description": "Pressing the mouse button on a control changed the page before the button was let go. People who press the wrong thing by mistake can cancel a click by moving off before letting go; an action on press doesn't allow that.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/pointer-cancellation.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag21a",
+    "wcag252"
+   ]
+  },
+  "ts-error-identification": {
+   "source": "audit",
+   "help": "Errors should be described in text and tied to their field",
+   "description": "After a wrong value was entered, the field showed an error only by its look, or the error text isn't tied to the field (aria-describedby or aria-errormessage) or announced, so a screen reader user isn't told what went wrong.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html",
+   "impact": "serious",
+   "tags": [
+    "wcag2a",
+    "wcag331"
+   ]
+  },
+  "ts-error-suggestion": {
+   "source": "audit",
+   "help": "Error messages should say how to fix the input",
+   "description": "An error message says only that the value is wrong (\"Invalid\"). Where the fix is known (a format, a length, an example), say it.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/error-suggestion.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2aa",
+    "wcag333"
+   ]
+  },
+  "ts-page-title": {
+   "source": "audit",
+   "help": "Each page's title should say what the page is",
+   "description": "Several pages share one title, or a title is a template's default (\"Home\", \"Index\"). The title is the first thing a screen reader says and what tabs and history show; it should name the page.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/page-titled.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2a",
+    "wcag242"
+   ]
+  },
+  "ts-consistent-nav": {
+   "source": "audit",
+   "help": "Repeated navigation should keep its order",
+   "description": "A navigation found on several pages shows the links they share in a different order on one of them. People who learn where things are, and screen reader users moving by memory, lose their way.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/consistent-navigation.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2aa",
+    "wcag323"
+   ]
+  },
+  "ts-consistent-name": {
+   "source": "audit",
+   "help": "Things that do the same should be named the same",
+   "description": "A link to the same address in the same part of the page is named differently on different pages. People recognize functions by their names; keep them the same.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/consistent-identification.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2aa",
+    "wcag324"
+   ]
+  },
+  "ts-consistent-help": {
+   "source": "audit",
+   "help": "Help should be in the same place on every page",
+   "description": "Help (contact details, a support link, a chat) is in one part of the page on some pages and another part on others. People who need help find it more easily where it was before.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/consistent-help.html",
+   "impact": "minor",
+   "tags": [
+    "wcag22a",
+    "wcag326"
+   ]
+  },
+  "ts-multiple-ways": {
+   "source": "audit",
+   "help": "Pages should be found in more than one way",
+   "description": "The checked pages offer fewer than two of a search, a site map and navigation that reaches most of them. People find pages in different ways; offer more than one unless the pages are steps of one process.",
+   "helpUrl": "https://www.w3.org/WAI/WCAG22/Understanding/multiple-ways.html",
+   "impact": "moderate",
+   "tags": [
+    "wcag2aa",
+    "wcag245"
    ]
   }
  }

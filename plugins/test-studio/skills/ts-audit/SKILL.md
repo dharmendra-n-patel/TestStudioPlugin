@@ -7,12 +7,15 @@ description: Audit a web app's pages against every WCAG 2.2 A and AA criterion w
 
 Runs Test Studio's scan in every setup this machine supports, adds checks the scan doesn't do (label in name,
 orientation, content on hover, focus hidden under sticky content, focus or input changing the page, unannounced
-status messages, field contrast), and reports each of the 55 WCAG 2.2 A and AA criteria with one status:
+status messages, field and focus-indicator contrast, input purpose, instructions by color or place, sign-in paste,
+placeholder headings and labels, dragging and gestures, moving and flashing content, actions on press, and across
+pages: titles, navigation order, names and help kept the same, ways to find pages; where data changes are allowed,
+single-key shortcuts and error messages), and reports each of the 55 WCAG 2.2 A and AA criteria with one status:
 
 - **Failures found**, **To review**: what the checks found, merged across setups.
 - **No automated failures** (or "…; a person checks the rest"): the checks ran and found nothing. Never a pass.
-- **Needs a person**: no automated check exists (captions, error suggestions, consistent navigation).
-- **Not tested here**: a check exists but couldn't run here (no device setup, data changes not allowed).
+- **Needs a person**: no automated check exists (captions, reading order, time limits, images of text).
+- **Not tested here**: a check exists but couldn't run here (no device setup, data changes not allowed, too few pages to compare).
 - **Not applicable**: only the audio and video criteria, when no page has any.
 
 **The audit is a script, not you.** Your job is to run it, read its summary, check its issues against the source,

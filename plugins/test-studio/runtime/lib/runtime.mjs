@@ -15,9 +15,10 @@ export const script = name => join(ROOT, 'scripts', name);
 export function ensurePackages() {
   const [major] = process.versions.node.split('.').map(Number);
   if (major < 20) throw new UserError(2, `Node.js 20 or later is needed; this is ${process.versions.node}.`);
-  if (existsSync(join(ROOT, 'node_modules', '@playwright', 'test')) && existsSync(join(ROOT, 'node_modules', 'axe-core'))) return;
-  process.stderr.write('First run: installing Playwright and axe-core for the test-studio skills (once).\n');
-  noteActive('installing Playwright and axe-core, first run only (about a minute)');
+  if (existsSync(join(ROOT, 'node_modules', '@playwright', 'test')) && existsSync(join(ROOT, 'node_modules', 'axe-core'))
+    && existsSync(join(ROOT, 'node_modules', 'pngjs'))) return;
+  process.stderr.write('Installing the test-studio skills\' packages (Playwright, axe-core, pngjs), once per plugin version.\n');
+  noteActive('installing the skills\' packages, once per plugin version (up to a minute)');
   // One command line through the shell: npm is a .cmd script on Windows.
   const npm = spawnSync('npm install --no-audit --no-fund --loglevel=error', { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', shell: true });
   if (npm.status !== 0) throw new UserError(2, `Installing the skills' packages failed (npm install in ${ROOT}). ${(npm.stderr || npm.error?.message || '').trim()}`);

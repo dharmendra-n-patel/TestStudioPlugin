@@ -46,7 +46,8 @@ export function build(raw, header) {
       const into = r.review ? review : issues;
       for (const n of r.nodes) {
         const place = n.key ?? n.target;
-        const key = issueKey(r.id, place, n.html);
+        // A finding keyed by a name (ts-duplicate-name) is one issue whichever element stands for it.
+        const key = issueKey(r.id, place, n.sameName ? '' : n.html);
         const seen = into.get(key);
         if (seen) {
           rowsOf.get(seen)?.add(place);

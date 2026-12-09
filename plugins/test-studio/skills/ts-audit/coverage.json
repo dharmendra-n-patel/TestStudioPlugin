@@ -47,8 +47,9 @@
    "person": "The reading order makes sense."
   },
   "1.3.3": {
-   "auto": "none",
-   "person": "Instructions don't rely on shape, size, position or sound alone."
+   "auto": "partial",
+   "person": "Instructions don't rely on shape, size, position or sound alone.",
+   "how": "Instructions that name a color, shape, place on the screen or sound (listed to review)."
   },
   "1.3.4": {
    "auto": "full",
@@ -57,7 +58,7 @@
   "1.3.5": {
    "auto": "partial",
    "axe": true,
-   "how": "axe: autocomplete values are valid.",
+   "how": "axe: autocomplete values are valid. Fields whose label asks for a name, email, phone or address and have no autocomplete (listed to review).",
    "person": "Fields that ask about the user (name, email) have the right autocomplete."
   },
   "1.4.1": {
@@ -90,8 +91,8 @@
   },
   "1.4.11": {
    "auto": "partial",
-   "how": "Form fields' edges (listed to review).",
-   "person": "Focus indicators, icons and charts have 3:1 contrast."
+   "how": "Form fields' edges, and focus indicators photographed before and after focus (listed to review).",
+   "person": "Icons and charts have 3:1 contrast."
   },
   "1.4.12": {
    "auto": "full",
@@ -112,8 +113,10 @@
    "how": "Tab walk: focus never gets stuck."
   },
   "2.1.4": {
-   "auto": "none",
-   "person": "Single-key shortcuts can be turned off or changed."
+   "auto": "partial",
+   "person": "Single-key shortcuts can be turned off or changed.",
+   "needsDataChanges": true,
+   "how": "Single keys pressed with nothing focused (only where data changes are allowed; listed to review)."
   },
   "2.2.1": {
    "auto": "none",
@@ -122,12 +125,13 @@
   "2.2.2": {
    "auto": "partial",
    "axe": true,
-   "how": "axe: no blink or marquee elements.",
+   "how": "axe: no blink or marquee elements. Animations running over 5 s, video playing without controls and self-advancing carousels (listed to review).",
    "person": "Moving, scrolling or auto-updating content can be paused."
   },
   "2.3.1": {
-   "auto": "none",
-   "person": "Nothing flashes more than three times a second."
+   "auto": "partial",
+   "person": "Nothing flashes later on, or after a click.",
+   "how": "Desktop setups: the screen watched for 2 s for anything flashing more than 3 times a second (listed to review)."
   },
   "2.4.1": {
    "auto": "full",
@@ -136,7 +140,7 @@
   "2.4.2": {
    "auto": "partial",
    "axe": true,
-   "how": "axe: the page has a title.",
+   "how": "axe: the page has a title. Titles shared by pages or left as a template's (listed to review).",
    "person": "The title says what the page is."
   },
   "2.4.3": {
@@ -151,13 +155,16 @@
    "person": "Each link's text (with its context) says where it goes."
   },
   "2.4.5": {
-   "auto": "none",
-   "person": "There's more than one way to find a page (navigation, search, a site map)."
+   "auto": "partial",
+   "person": "Other ways (a table of contents, related links), and pages that are steps of a process.",
+   "minPages": 3,
+   "how": "Whether the pages checked offer a search, a site map and navigation reaching most of them (listed to review when fewer than two)."
   },
   "2.4.6": {
-   "auto": "none",
+   "auto": "partial",
    "screenReader": true,
-   "person": "Headings and labels describe what they introduce."
+   "person": "Headings and labels describe what they introduce.",
+   "how": "Placeholder headings and labels, and the same heading twice in a row (listed to review)."
   },
   "2.4.7": {
    "auto": "full",
@@ -168,12 +175,14 @@
    "how": "Tab walk: nothing fixed or sticky hides the focused control."
   },
   "2.5.1": {
-   "auto": "none",
-   "person": "Anything done with a multi-finger or path gesture can be done with one tap."
+   "auto": "partial",
+   "person": "Anything done with a multi-finger or path gesture can be done with one tap.",
+   "how": "Elements that take over touch gestures (listed to review)."
   },
   "2.5.2": {
-   "auto": "none",
-   "person": "Actions happen on release, not on press, or can be undone."
+   "auto": "partial",
+   "person": "Actions happen on release, not on press, or can be undone.",
+   "how": "Desktop setups: up to 8 controls a page pressed with the mouse and moved off before letting go (listed to review)."
   },
   "2.5.3": {
    "auto": "full",
@@ -184,8 +193,9 @@
    "person": "Anything done by shaking or tilting can be done another way and turned off."
   },
   "2.5.7": {
-   "auto": "none",
-   "person": "Anything done by dragging can be done with single taps or clicks."
+   "auto": "partial",
+   "person": "Anything done by dragging can be done with single taps or clicks.",
+   "how": "Elements that can be dragged (listed to review)."
   },
   "2.5.8": {
    "auto": "full",
@@ -212,21 +222,29 @@
    "person": "Changing other fields doesn't change the page unexpectedly."
   },
   "3.2.3": {
-   "auto": "none",
-   "person": "Navigation repeated on pages is in the same order."
+   "auto": "partial",
+   "person": "Other repeated components (a toolbar, a footer) keep their order.",
+   "minPages": 2,
+   "how": "Navigation found on several pages keeps the order of the links they share."
   },
   "3.2.4": {
-   "auto": "none",
-   "person": "Things that do the same thing are named the same on every page."
+   "auto": "partial",
+   "person": "Icons and buttons that do the same are named the same.",
+   "minPages": 2,
+   "how": "Links to one address in the header, navigation or footer have the same name on every page (listed to review)."
   },
   "3.2.6": {
-   "auto": "none",
-   "person": "Help (contact details, chat) is in the same place on every page."
+   "auto": "partial",
+   "person": "Help (contact details, chat) is in the same place on every page.",
+   "minPages": 2,
+   "how": "Help links (contact, support, chat) are in the same part of every page (listed to review)."
   },
   "3.3.1": {
-   "auto": "none",
+   "auto": "partial",
    "screenReader": true,
-   "person": "Errors are described in text and announced."
+   "person": "Errors are described in text and announced.",
+   "needsDataChanges": true,
+   "how": "Required and formatted fields given a wrong value: an error shown only by color, or not tied to its field (only where data changes are allowed; listed to review)."
   },
   "3.3.2": {
    "auto": "partial",
@@ -235,8 +253,10 @@
    "person": "Labels and instructions say what to enter (formats, required fields)."
   },
   "3.3.3": {
-   "auto": "none",
-   "person": "Error messages suggest how to fix the input."
+   "auto": "partial",
+   "person": "Error messages suggest how to fix the input.",
+   "needsDataChanges": true,
+   "how": "Error messages that say only \"Invalid\" (only where data changes are allowed; listed to review)."
   },
   "3.3.4": {
    "auto": "none",
@@ -247,8 +267,9 @@
    "person": "Information already entered isn't asked for again in the same process."
   },
   "3.3.8": {
-   "auto": "none",
-   "person": "Signing in doesn't require remembering or transcribing (passwords can be pasted, password managers work)."
+   "auto": "partial",
+   "person": "Signing in on another site (Entra ID, say) and other cognitive tests.",
+   "how": "Password and code fields that refuse paste or turn away password managers, and CAPTCHAs."
   },
   "4.1.2": {
    "auto": "partial",

@@ -48,6 +48,7 @@ export function combine({ header, runs, skipped, marks, nvda, allowDataChanges }
   const deviceRan = runs.some(r => r.setup.device);
   const keyboardRan = runs.some(r => r.setup.keyboard);
   const desktopRan = runs.some(r => !r.setup.device), uiCheckRan = runs.some(r => r.setup.full && !r.setup.device);
+  const pageCount = new Set(header.pages.map(p => p.split(' › ')[0].toLowerCase())).size; // views are their page's
 
   const criteria = wcag.filter(c => standard === 'Wcag22AA' || c.version !== '2.2').map(c => {
     const cov = coverage[c.id] ?? { auto: 'none' };
@@ -60,7 +61,8 @@ export function combine({ header, runs, skipped, marks, nvda, allowDataChanges }
     else if (cov.auto !== 'none' && (checked.has(c.id) || (cov.axe && runs.length))) status = cov.auto === 'full' ? 'auto' : 'partial';
     else if (cov.auto !== 'none') {
       status = 'untested';
-      why = cov.needsDataChanges && !allowDataChanges ? 'Choosing options may save data, and data changes aren\'t allowed for this app (allowDataChanges in teststudio.json).'
+      why = cov.needsDataChanges && !allowDataChanges ? 'Checking it chooses options, types or presses keys, which may save data, and data changes aren\'t allowed for this app (allowDataChanges in teststudio.json).'
+        : cov.minPages && pageCount < cov.minPages ? `It compares pages, and needs ${cov.minPages} or more; ${pageCount} ${pageCount === 1 ? 'was' : 'were'} checked.`
         : c.id === '1.3.4' && !deviceRan ? 'No device setup ran.'
         : c.id === '1.4.13' && !desktopRan ? 'Content on hover is checked with a mouse, in a desktop setup, and none ran.'
         : uiCheckCriteria.includes(c.id) && !uiCheckRan ? 'The zoom, reflow and text-spacing check runs only in the desktop setup, and it didn\'t run.'
