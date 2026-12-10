@@ -8,13 +8,13 @@
 //
 // The scan is the latest one unless --scan names it. --page keeps the states whose page contains the text ("Sources"
 // or "projects/5"). Exit codes: 0 done, 2 usage.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readingOrder, tabOrder } from './screen-reader.mjs';
 import { label } from './report.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, readJson } = await import(new URL('repo.mjs', runtime));
+const { UserError, run, requireRepo, readJson, findScan } = await import(new URL('repo.mjs', runtime));
 
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const has = name => process.argv.includes(`--${name}`);
@@ -23,11 +23,9 @@ const flagged = l => l.problem ? `   ⚠ ${l.problem}` : '';
 
 await run(async () => {
   const repo = requireRepo(arg('repo'));
-  const scans = join(repo, FOLDER, 'skill-scans');
-  const ids = existsSync(scans) ? readdirSync(scans).filter(d => existsSync(join(scans, d, 'scan.json'))).sort() : [];
-  const id = arg('scan') ?? ids.at(-1);
-  if (!id || !ids.includes(id)) throw new UserError(2, id ? `There is no scan ${id}.` : 'There is no scan yet. Scan first.');
-  const dir = join(scans, id);
+  const found = findScan(repo, arg('scan'));
+  if (!found) throw new UserError(2, arg('scan') ? `There is no scan ${arg('scan')}.` : 'There is no scan yet. Scan first.');
+  const { id, dir } = found;
   const scan = readJson(join(dir, 'scan.json'));
   const saved = file => file && /^[\w.-]+$/.test(file) && existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), 'utf8')) : null;
   const page = arg('page')?.replace(/^\//, '').toLowerCase();

@@ -1,6 +1,6 @@
 // What every ts-* skill needs about the repo: finding it, its settings, setting up .teststudio/, route rules, the lock
 // and whether the app answers.
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { failActive } from './progress.mjs';
@@ -47,7 +47,8 @@ export function loadSettings(repo) {
 }
 
 /** A name part: anything but letters, digits and dots becomes one hyphen (so "_" stays the separator). */
-const namePart = s => String(s).trim().replace(/[^A-Za-z0-9.]+/g, '-').replace(/^-+|-+$/g, '');
+/** A name with spaces and characters a file name can't hold turned to hyphens. */
+export const namePart = s => String(s).trim().replace(/[^A-Za-z0-9.]+/g, '-').replace(/^-+|-+$/g, '');
 
 /**
  * The app's name and area as reports show them: teststudio.json's appName (else the app's host), and the area (--area,
@@ -63,6 +64,45 @@ export function appLabel(settings, area = settings.area) {
 
 /** The day, local time, as YYYY-MM-DD. */
 export const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * Every scan, oldest first, as { id, dir }: in skill-scans/<Area>/<id>/, or in skill-scans/<id>/ where scans were
+ * kept before.
+ */
+export function scanFolders(repo) {
+  const root = join(repo, FOLDER, 'skill-scans'), found = [];
+  if (!existsSync(root)) return found;
+  for (const d of readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory())) {
+    if (existsSync(join(root, d.name, 'scan.json'))) { found.push({ id: d.name, dir: join(root, d.name) }); continue; }
+    for (const e of readdirSync(join(root, d.name))) if (existsSync(join(root, d.name, e, 'scan.json'))) found.push({ id: e, dir: join(root, d.name, e) });
+  }
+  return found.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** The scan with this id, else the newest one when no id is given; null when there's none. */
+export const findScan = (repo, id) => (id ? scanFolders(repo).findLast(s => s.id === id) : scanFolders(repo).at(-1)) ?? null;
+
+/** A run's folder name: when it started, local time, as YYYYMMDD-HHMMSS. */
+export const runId = d => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${[d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join('')}`;
+
+/**
+ * The scan or audit to resume (kind: 'skill-scans' or 'audits'): the one with this id, else the newest, among the runs
+ * in any area folder whose run.json says they didn't finish. Throws a UserError (2) when there's none.
+ */
+export function unfinishedRun(repo, kind, id) {
+  const root = join(repo, FOLDER, kind), found = [];
+  if (existsSync(root)) for (const area of readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory())) {
+    for (const r of readdirSync(join(root, area.name))) {
+      const file = join(root, area.name, r, 'run.json');
+      if (existsSync(file)) { const run = readJson(file); if (!run.finished) found.push({ id: r, dir: join(root, area.name, r), run }); }
+    }
+  }
+  found.sort((a, b) => a.id.localeCompare(b.id));
+  const what = kind === 'audits' ? 'audit' : 'scan';
+  const pick = id && id !== true ? found.findLast(r => r.id === id) : found.at(-1);
+  if (!pick) throw new UserError(2, found.length ? `There is no unfinished ${what} ${id}. Unfinished: ${found.map(r => r.id).join(', ')}.` : `There is no unfinished ${what} to resume.`);
+  return pick;
+}
 
 /** A run's report file by the naming standard: <App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html. */
 export const reportFileName = (settings, area, started) => `${appLabel(settings, area)}_AccessibilityScan_${localDate(started)}.html`;

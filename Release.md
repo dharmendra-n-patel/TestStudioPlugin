@@ -1,5 +1,13 @@
 # Release notes
 
+## 2026-12-10
+
+- **Resume a scan or audit:** `--resume` (or "resume the scan", "resume the audit") carries on with the newest scan or audit that was stopped, failed, was killed or ran into an expired sign-in, or `--resume=<id>` for another. It keeps that run's folder, pages and settings, skips the pages it finished (and, in an audit, the setups that finished), and ends as one run with one report. Each run's `run.json` keeps what resuming needs. A page cut short is checked again from its start; with NVDA, the transcript covers only what it heard after resuming.
+- **Expired sign-in:** when a page goes to sign-in and the app's start page does too, a scan or audit ends there (exit 5, `sessionExpired` in the summary) instead of skipping every page left, so you can sign in again and resume. A single page that goes to sign-in is still skipped as before.
+- **Unfinished runs:** a scan whose script failed partway is now a partial result (exit 5) that can be resumed, not a finished one (exit 0).
+- **Audit reports kept, by area and date:** every audit is kept, in `.teststudio/audits/<Area>/<YYYYMMDD-HHMMSS>/` (`All` when there's no area); older audits are no longer deleted after the newest three. Audits already in `.teststudio/audits/<id>/` stay there, and the director's summary still finds them.
+- **Scan reports kept, by area and date:** every scan is kept, in `.teststudio/skill-scans/<Area>/<YYYYMMDD-HHMMSS>/` (`All` when there's no area); older scans are no longer deleted after the newest five. `--scan=<id>` (readout, review, mark) and the comparison with the last scan find scans in any area folder, and in the old `skill-scans/<id>/` folders too.
+
 ## 2026-12-08
 
 - **Keyboard check:** the Tab walk follows focus into iframes from the app's own host (any port, such as a chat widget served by another local app), so their focus order, keyboard traps and visible focus are tested on the host page; their elements are named through the iframe as axe names them (`#chat | #send`). Third-party iframes are still skipped.

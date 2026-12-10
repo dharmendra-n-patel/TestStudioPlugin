@@ -61,6 +61,9 @@ explain it and help fix it.
      not run. Its criteria then cover only those pages: say so, and don't present it as a full audit.
 
    - `--page` as in the ts-scan skill (without its leading slash), and `--area` as there.
+   - `--resume` (alone) as in the ts-scan skill: it carries on with an unfinished audit, keeping the setups that
+     finished and resuming the others from the first page they didn't finish. With `--nvda`, NVDA's transcript then
+     covers only what it heard after resuming: say so.
    - `--device` when the user wants the audit on one phone or tablet: that Playwright device profile alone, at
      standard depth, instead of the seven setups. Names as in the ts-scan skill's `--device`. Criteria only a desktop
      checks (content on hover, zoom, reflow and text spacing) are then "Not tested here", and NVDA listens only when
@@ -71,8 +74,9 @@ explain it and help fix it.
      teststudio.json; every check, standard depth), Firefox and WebKit desktop, iPhone 15 and iPad Pro 11 (WebKit),
      Pixel 7 and Galaxy Tab S9 (Chromium). All but the first are quick (one click deep) and leave out the keyboard
      walk and the UI check.
-   - Exit codes as the ts-scan skill's.
-3. **Read the summary** it prints (also `.teststudio/audits/<id>/audit.json`):
+   - Exit codes as the ts-scan skill's, and offer to resume (and to sign in again first, on `sessionExpired`) as it
+     does.
+3. **Read the summary** it prints (also `.teststudio/audits/<Area>/<id>/audit.json`):
    - `counts`: criteria by status. `criteria`: each one's status, and `why` for "Not tested here" and "Not
      applicable".
    - `setups`: which ran and which didn't, with the reason. Mention every one that didn't.
@@ -117,5 +121,5 @@ explain it and help fix it.
 - `coverage.json`: for each criterion, what the checks cover and what a person checks.
 - `scripts/status-report.mjs`: the director's summary, issues by severity from the latest full audit.
 - `scripts/nvda.mjs`: starting NVDA with its speech log, reading it back, and grouping it by the scan's steps.
-- Output: `.teststudio/audits/<id>/`, local and never committed, the newest three kept. Each setup's results also go
+- Output: `.teststudio/audits/<Area>/<id>/` (`All` when there's no area; `<id>` is the start date and time), local and never committed, every audit kept. Each setup's results also go
   to the master list, `.teststudio/issues/` (the ts-scan skill's `issues.mjs`).

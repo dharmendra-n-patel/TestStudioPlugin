@@ -9,24 +9,22 @@
 //   node review.mjs [--repo=<dir>] [--scan=<id>] --list
 //
 // The scan is the latest one unless --scan names it. Prints one line of JSON. Exit codes: 0 done, 2 usage.
-import { existsSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { markKey } from './assemble.mjs';
 import { writeReport } from './report.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, readJson, writeJson } = await import(new URL('repo.mjs', runtime));
+const { UserError, run, requireRepo, readJson, findScan, writeJson } = await import(new URL('repo.mjs', runtime));
 
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const has = name => process.argv.includes(`--${name}`);
 
 await run(async () => {
   const repo = requireRepo(arg('repo'));
-  const scans = join(repo, FOLDER, 'skill-scans');
-  const ids = existsSync(scans) ? readdirSync(scans).filter(d => existsSync(join(scans, d, 'scan.json'))).sort() : [];
-  const id = arg('scan') ?? ids.at(-1);
-  if (!id || !ids.includes(id)) throw new UserError(2, id ? `There is no scan ${id}.` : 'There is no scan yet to review. Scan first.');
-  const dir = join(scans, id);
+  const found = findScan(repo, arg('scan'));
+  if (!found) throw new UserError(2, arg('scan') ? `There is no scan ${arg('scan')}.` : 'There is no scan yet to review. Scan first.');
+  const { id, dir } = found;
   const file = join(dir, 'review.json');
   const items = existsSync(file) ? readJson(file).items ?? [] : [];
 

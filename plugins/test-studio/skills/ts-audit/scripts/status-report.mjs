@@ -7,7 +7,7 @@
 //
 // Prints one line of JSON with the page's path. Exit codes: 0 done, 2 usage (no full audit).
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
@@ -20,17 +20,18 @@ const SEVERITY = {
   minor: 'An annoyance that makes a task slower or harder.',
 };
 
-/** The newest audit that covered the whole app, or null. Audits from before `onePage` existed count as full. */
+/**
+ * The newest audit that covered the whole app, or null: in any area folder (audits/<Area>/<id>/), or in
+ * audits/<id>/ as audits were kept before. Audits from before `onePage` existed count as full.
+ */
 export function latestFullAudit(repo) {
   const dir = join(repo, FOLDER, 'audits');
   if (!existsSync(dir)) return null;
-  for (const id of readdirSync(dir).sort().reverse()) {
-    const file = join(dir, id, 'audit.json');
-    if (!existsSync(file)) continue;
-    const audit = readJson(file);
-    if (!audit.pending && !audit.device && !audit.onePage && !audit.stopped) return { dir: join(dir, id), audit };
-  }
-  return null;
+  const found = readdirSync(dir, { recursive: true }).filter(f => basename(f) === 'audit.json' && f.split(sep).length <= 3)
+    .map(f => ({ dir: join(dir, dirname(f)), audit: readJson(join(dir, f)) }))
+    .filter(({ audit }) => !audit.pending && !audit.device && !audit.onePage && !audit.stopped)
+    .sort((a, b) => String(b.audit.startedUtc).localeCompare(String(a.audit.startedUtc)));
+  return found[0] ?? null;
 }
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

@@ -8,9 +8,12 @@
 // deep, one in a quick scan), walks it with Tab, renders it at several sizes for the UI check, and saves its accessibility tree. Progress
 // goes to stderr as "TS_PROGRESS {json}" lines; "stop" on stdin ends the scan after the current page. Everything
 // found goes to <outDir>/raw.json (read by the ts-scan skill's assemble.mjs), with screenshots, snapshots and trees beside it; stdout
-// gets one summary line.
+// gets one summary line. raw.remaining says how many pages weren't finished. After each finished page, what the scan
+// knows so far goes to <outDir>/checkpoint.json; with input.resume, the scan starts from it, at the first page not
+// finished, so a stopped, failed or killed scan can carry on with the same input. When the saved sign-in expires
+// (the start page goes to sign-in too), the scan ends with raw.sessionExpired, at the page that found it.
 import { chromium, firefox, webkit, devices } from '@playwright/test';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -115,6 +118,12 @@ const excluded = path => (input.exclude || []).some(p => routeMatches(p, path.sp
 
 async function settle() { await settlePage(page, pending).catch(() => { }); }
 
+let wentToSignIn = false;
+/** Whether the saved sign-in has expired: the app's start page also goes to sign-in, not just one page. */
+async function sessionExpired() {
+  try { await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }); await settle(); return toSignIn(page.url()); } catch { return false; }
+}
+
 /** Navigates and waits for the page to settle; null on success or the error. */
 async function open(url) {
   try {
@@ -122,7 +131,7 @@ async function open(url) {
     if (response && response.status() >= 400) return `HTTP ${response.status()}`;
   } catch (e) { return plainError(e.message); }
   await settle();
-  if (signedIn && toSignIn(page.url())) return 'redirected to sign-in; the saved session may have expired';
+  if (signedIn && toSignIn(page.url())) { wentToSignIn = true; return 'redirected to sign-in; the saved session may have expired'; }
   // Discovery saves the address a page ends up at, so landing elsewhere now means the app won't open it directly (some
   // only show a page reached by clicking through). Checking where it went instead would report the wrong page.
   if (pathOf(page.url()) !== pathOf(url)) return `it went to ${relativePath(page.url()) ?? page.url()} instead; the app may only open it from another page`;
@@ -797,14 +806,42 @@ async function scanPage(target) {
   if (sameLayout) skip(`${where}: ${sameLayout} more UI state${sameLayout > 1 ? 's' : ''} laid out like ones already checked (other records or pages) ${sameLayout > 1 ? 'weren\'t' : 'wasn\'t'} checked, such as after ${sameLayoutExample.replace(/^Click/, 'clicking')}`);
 }
 
-let exitCode = 0;
+// The checkpoint: everything kept from one page to the next, as it stood after the last finished page. A page cut
+// short by a stop isn't in it, so a resumed scan checks that page again from the start.
+const checkpointFile = join(outDir, 'checkpoint.json');
+const saveCheckpoint = done => {
+  writeFileSync(checkpointFile + '.tmp', JSON.stringify({
+    done, raw, shots, issueCount, shotKeys: [...shotKeys], layoutClicked: [...layoutClicked], dialogsSeen: [...dialogsSeen], idShapes: [...idShapes],
+    pageMemory: [...pageMemory].map(([k, m]) => [k, { layouts: [...m.layouts], groupClicks: [...m.groupClicks] }]),
+    facts: facts.map(f => ({ stateId: f.state.id, facts: f.facts })),
+  }));
+  renameSync(checkpointFile + '.tmp', checkpointFile);
+};
+let first = 0;
+if (input.resume && existsSync(checkpointFile)) {
+  const c = JSON.parse(readFileSync(checkpointFile, 'utf8'));
+  Object.assign(raw, c.raw);
+  for (const why of raw.skipped) skippedSet.add(why);
+  shots = c.shots; issueCount = c.issueCount;
+  for (const [k, v] of c.shotKeys) shotKeys.set(k, v);
+  for (const k of c.layoutClicked) layoutClicked.add(k);
+  for (const k of c.dialogsSeen) dialogsSeen.add(k);
+  for (const [k, v] of c.idShapes) idShapes.set(k, v);
+  for (const [k, m] of c.pageMemory) pageMemory.set(k, { layouts: new Map(m.layouts), groupClicks: new Map(m.groupClicks) });
+  for (const f of c.facts) facts.push({ state: raw.states.find(s => s.id === f.stateId), facts: f.facts });
+  first = c.done;
+  progress(`Resuming at page ${first + 1} of ${targets.length}, ${first} already checked`);
+}
+
+let exitCode = 0, done = first;
 try {
   await startContext();
-  for (let i = 0; i < targets.length; i++) {
+  for (let i = first; i < targets.length; i++) {
     if (stopRequested) { raw.stopped = true; break; }
     const label = targets[i].view ? `${targets[i].path} › ${targets[i].view}` : targets[i].path;
     checking = { page: label, index: i + 1, total: targets.length };
     report(null);
+    wentToSignIn = false;
     try { await scanPage(targets[i]); }
     catch (e) {
       // The browser closing ends the scan; anything else costs only this page.
@@ -812,6 +849,11 @@ try {
       skip(`${targets[i].path}: the check failed (${plainError(e.message)})`);
       await startContext();
     }
+    if (stopRequested) break;
+    // An expired sign-in would skip every page left; the scan ends here instead, with this page not counted as done.
+    if (signedIn && wentToSignIn && await sessionExpired()) { raw.sessionExpired = true; break; }
+    done = i + 1;
+    saveCheckpoint(done);
   }
   if (stopRequested) raw.stopped = true; // a stop during the last page cut it short too
   // The audit's checks that compare the pages checked: titles, and navigation, names and help kept the same.
@@ -824,6 +866,7 @@ try {
   process.stderr.write(`Scan failed: ${plainError(e.message)}\n`);
   exitCode = 1;
 } finally {
+  raw.remaining = targets.length - done;
   writeFileSync(join(outDir, 'raw.json'), JSON.stringify(raw));
   await browser.close().catch(() => { });
   process.stdin.destroy();

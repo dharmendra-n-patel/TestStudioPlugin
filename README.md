@@ -157,6 +157,7 @@ To check one page, you can skip discovery: "scan /projects/5" works in a repo th
 | "Audit /projects/5", "full audit of the app" | Scans in every setup the machine supports (desktop Chrome or Edge, Firefox, WebKit, iPhone, iPad and Android emulation), with the audit's extra checks, and reports all 55 WCAG 2.2 A and AA criteria. Setups whose browser isn't installed are listed as not run. |
 | "Audit /projects/5 on a Pixel 7" | The audit in that one device only, instead of every setup. |
 | "Audit /projects/5 with NVDA" | The same, with NVDA listening to the desktop setup in a visible window (Windows, NVDA installed). Keep off the keyboard and mouse until it's done; the report has what NVDA said. |
+| "Resume the scan", "resume the audit" | Carries on with the newest scan or audit that was stopped, failed, was killed or ran into an expired sign-in, in its own folder with its pages and settings, from the first page it didn't finish (an audit keeps the setups that finished). It ends as one scan or audit, with one report. If the sign-in expired, sign in again first. |
 | "Make the summary for the director" | Writes the one-page summary of issues by severity from the latest full audit (see below). |
 | "What's still open?", "what's open on the iPhone?" | Lists open issues from the master list, across every scan and audit. |
 | "Rescan the open issues" | Scans only the pages with open issues (`--pending`), in the app's browser or the device named. |
@@ -190,7 +191,7 @@ WCAG issues were found at each severity (critical, serious, moderate, minor).
 ### The director's summary
 
 Each full audit (not one page, `--pending`, `--device`, or a stopped audit) also writes
-`.teststudio/audits/<id>/accessibility-summary-<App>[-<Area>]-<YYYY-MM-DD>.html`: one self-contained page to send to a director. It
+`.teststudio/audits/<Area>/<id>/accessibility-summary-<App>[-<Area>]-<YYYY-MM-DD>.html`: one self-contained page to send to a director. It
 shows only how many WCAG issues the audit found at each severity (axe-core's critical, serious, moderate and minor),
 with the app, its owner, the date and the setups. An issue is one problem on one element, counted once however many
 pages and setups it was found in. Marked issues aren't counted; best-practice issues and findings to review are
@@ -278,6 +279,7 @@ node plugins/test-studio/skills/ts-auth/scripts/sign-in.mjs --repo=<repo> [--sta
 
 ```bash
 node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> [--page=projects/5 | --pending] [--depth=quick|standard|deep] [--device="iPhone 15"] [--area=Admin]
+node plugins/test-studio/skills/ts-scan/scripts/run-scan.mjs --repo=<repo> --resume[=<id>]
 ```
 
 ```bash
@@ -286,6 +288,7 @@ node plugins/test-studio/skills/ts-scan/scripts/mark.mjs --repo=<repo> --rule=<r
 
 ```bash
 node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> [--page=projects/5 | --pending] [--nvda] [--device="Pixel 7"] [--area=Admin]
+node plugins/test-studio/skills/ts-audit/scripts/run-audit.mjs --repo=<repo> --resume[=<id>]
 ```
 
 ```bash
@@ -314,10 +317,10 @@ node plugins/test-studio/skills/ts-scan/scripts/issues.mjs --repo=<repo> [--stat
 - In a pipeline, set `TS_SESSION_FILE` to a session file kept as a pipeline secret, outside the repo. Scans and
   discovery use it instead of a saved sign-in.
 
-The scan writes `.teststudio/skill-scans/<id>/` with `summary.json` (also printed on stdout), the report (see Report names) and
-screenshots, and keeps the newest five scans. The audit writes `.teststudio/audits/<id>/` with `audit.json` (its
+The scan writes `.teststudio/skill-scans/<Area>/<id>/` with `summary.json` (also printed on stdout), the report (see Report names) and
+screenshots, and keeps every scan: a folder for the area (`All` when there's none), and in it a folder named by the scan's start date and time (`YYYYMMDD-HHMMSS`). The audit writes `.teststudio/audits/<Area>/<id>/` with `audit.json` (its
 summary is printed on stdout), the report, the director's summary after a full audit, and a folder per setup with that setup's `scan.json` and `report.html`,
-and keeps the newest three audits. Both update the master list, `.teststudio/issues/issues.json` and `issues.html`,
+and keeps every audit: a folder for the area (`All` when there's none), and in it a folder named by the audit's start date and time (`YYYYMMDD-HHMMSS`). Both update the master list, `.teststudio/issues/issues.json` and `issues.html`,
 which `issues.mjs` also prints (open and found-again entries by default) as JSON. Its Firefox and WebKit setups, and any iPhone or iPad scan, need Playwright's own builds, a separate download:
 `node node_modules/playwright-core/cli.js install firefox webkit` in `plugins/test-studio/runtime`.
 
@@ -328,7 +331,7 @@ which `issues.mjs` also prints (open and found-again entries by default) as JSON
 | 2 | A setup problem; the message says what. |
 | 3 | The app isn't answering, the sign-in expired, or no page could be opened. |
 | 4 | Another Test Studio job is running in this repo. |
-| 5 | Stopped; what was found so far is kept. |
+| 5 | Stopped or not finished (a stop, an expired sign-in, or a failure partway); what was found so far is kept, and `--resume` carries on. |
 
 ## Layout
 

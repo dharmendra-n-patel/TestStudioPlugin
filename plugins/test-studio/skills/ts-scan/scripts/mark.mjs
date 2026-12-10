@@ -22,7 +22,7 @@ import { writeReport } from './report.mjs';
 import * as master from './issues.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, readJson, writeJson } = await import(new URL('repo.mjs', runtime));
+const { FOLDER, UserError, run, requireRepo, readJson, writeJson, findScan } = await import(new URL('repo.mjs', runtime));
 
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const has = name => process.argv.includes(`--${name}`);
@@ -49,14 +49,14 @@ await run(async () => {
   if (!rule || !target) throw new UserError(2, 'Give the issue as --rule=<rule id> --target=<css path>, as summary.json shows them.');
   const key = markKey(rule, target);
   const same = marks.filter(({ mark }) => markKey(mark.ruleId, mark.selector) === key);
-  const scans = join(repo, FOLDER, 'skill-scans');
-  const latest = arg('scan') ?? (existsSync(scans) ? readdirSync(scans).filter(d => existsSync(join(scans, d, 'scan.json'))).sort().at(-1) : null);
-  if (arg('scan') && !existsSync(join(scans, latest, 'scan.json'))) throw new UserError(2, `There is no scan ${latest} in ${scans}.`);
+  const picked = findScan(repo, arg('scan'));
+  if (arg('scan') && !picked) throw new UserError(2, `There is no scan ${arg('scan')} in ${join(repo, FOLDER, 'skill-scans')}.`);
+  const latest = picked?.id;
 
   if (has('remove')) {
     if (!same.length) throw new UserError(2, `No mark for ${rule} on ${target}.`);
     for (const { file } of same) rmSync(file);
-    if (latest) writeReport(repo, join(scans, latest));
+    if (picked) writeReport(repo, picked.dir);
     updateList(repo, dir);
     process.stdout.write(JSON.stringify({ removed: same.map(m => m.file) }) + '\n');
     return;
@@ -69,7 +69,7 @@ await run(async () => {
 
   // Only an issue the scan found, so a mistyped rule or target can't hide nothing (or something else).
   if (!latest) throw new UserError(2, 'There is no scan yet to mark an issue from. Scan first.');
-  const scan = readJson(join(scans, latest, 'scan.json'));
+  const scan = readJson(join(picked.dir, 'scan.json'));
   const found = [...scan.issues, ...scan.review].filter(i => markKey(i.ruleId, i.target) === key);
   if (!found.length)
     throw new UserError(2, `Scan ${latest} has no ${rule} issue on ${target}. Check the rule and target in its summary.json.`);
@@ -93,7 +93,7 @@ await run(async () => {
   for (const { file, mark } of same) if (!pages || (mark.pages ?? ['*']).map(p => p.toLowerCase()).sort().join(',') === scope) rmSync(file);
   const file = join(dir, `${rule.replace(/[^\w-]/g, '_')}-${createHash('sha256').update(pages ? `${key}|${scope}` : key).digest('hex').slice(0, 8)}.json`);
   writeJson(file, { ruleId: rule, selector: target, ...(pages ? { pages } : {}), kind, note, markedAt: new Date().toISOString() });
-  writeReport(repo, join(scans, latest));
+  writeReport(repo, picked.dir);
   updateList(repo, dir);
   process.stdout.write(JSON.stringify({ marked: file, rule, target, pages: pages ?? 'all', kind, note }) + '\n');
 });

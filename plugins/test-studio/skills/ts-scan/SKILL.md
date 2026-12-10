@@ -41,6 +41,9 @@ it and help fix it.
      open issues on in this setup (the app's browser, or `--device`). With no open issues there, it stops with exit
      2 and names the setups that have some.
 
+   - `--resume` (alone) when the user wants to carry on with a scan that was stopped, failed, was killed or ran into
+     an expired sign-in: the newest unfinished one, or `--resume=<id>` for another (the error lists them). It keeps
+     that scan's folder, pages and settings, skips the pages it finished, and ends as one scan.
    - With no `--page`, it scans every page. Use `--page` when the user names one, and `--depth=quick` when they want
      a fast check (that skips what controls open and the UI check).
    - `--area` when the user names the part of the app scanned (Bot, Admin, Online...): it goes in the report's file
@@ -73,9 +76,12 @@ it and help fix it.
      monitor expires before the last line, start it again; the scan keeps running either way. Without the Monitor
      tool, tell the user the scan is running, and that a standard scan takes about a minute per page or view.
    - Exit codes: 0 done, 2 setup problem (the message says what), 3 app not answering or nothing could be opened,
-     4 another Test Studio job is running, 5 stopped (a partial result was saved). Report the message as is; don't
-     retry on 2, 3 or 4. When exit 3 says pages redirected to sign-in, offer to sign in with the ts-auth skill.
-3. **Read the summary** the script prints. It's also saved as `.teststudio/skill-scans/<id>/summary.json`.
+     4 another Test Studio job is running, 5 stopped or not finished (a partial result was saved). Report the message
+     as is; don't retry on 2, 3 or 4. When exit 3 says pages redirected to sign-in, offer to sign in with the ts-auth
+     skill. When the summary's `resume` is set (or exit 5 names `--resume=<id>`), offer to resume the scan with it;
+     when `sessionExpired` is true, the sign-in expired partway: offer to sign in again with the ts-auth skill first,
+     then resume.
+3. **Read the summary** the script prints. It's also saved as `.teststudio/skill-scans/<Area>/<id>/summary.json`.
    - `counts.failing` are the issues that fail the standard, by impact. `advisory` (best practices) and `review`
      (needs a person to judge) are separate: don't add them to the failures.
    - `change` and each issue's `new` exist only when an earlier comparable scan exists. Same app, standard, browser
@@ -211,6 +217,6 @@ it and help fix it.
   say, with the problems marked. The report's Screen reader section and `scripts/readout.mjs` use it.
 - `custom-rules.json` and `report/wcag-criteria.json`: Test Studio's own rules (their text and WCAG tags,
   including the ts-audit skill's, `source: "audit"`) and the WCAG criteria.
-- Scan output: `.teststudio/skill-scans/<id>/`, which holds `scan.json`, `summary.json`, the report (`<App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html`; `report.html` in older scans), `review.json`
+- Scan output: `.teststudio/skill-scans/<Area>/<id>/` (`All` when there's no area; `<id>` is the start date and time; every scan kept), which holds `scan.json`, `summary.json`, the report (`<App>[-<Area>]_AccessibilityScan_<YYYY-MM-DD>.html`; `report.html` in older scans), `review.json`
   (once you've recorded a likely false positive), screenshots
   (`issue-*.jpg`), accessibility trees and Tab orders. Open a screenshot when it helps to show the user an issue.
