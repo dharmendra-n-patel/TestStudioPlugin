@@ -1,7 +1,7 @@
 // The master list: every failure and item to review that a scan or an audit found, one entry per rule, element, page
 // and setup (browser engine, and device when there is one), with its status across runs. Local to each developer, in
 // .teststudio/issues/ (issues.json, and issues.html to read it), which scans and audits keep up to date. An open
-// entry keeps the newest screenshot of its element in shots/, as scan folders are pruned; it's deleted once the entry
+// entry keeps the newest screenshot of its element in shots/, as scan folders may be deleted; it's deleted once the entry
 // is no longer open.
 //
 //   node issues.mjs [--repo=<dir>] [--status=pending|open|reopened|no-longer-found|marked|all] [--page=<text>] [--setup=<text>]

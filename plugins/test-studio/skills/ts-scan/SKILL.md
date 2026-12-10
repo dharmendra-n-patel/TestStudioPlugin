@@ -5,8 +5,8 @@ description: Scan a web app's discovered pages for accessibility issues (WCAG 2.
 
 # ts-scan
 
-Runs Test Studio's accessibility scan (axe-core plus its own keyboard, UI and clickable-area checks) over the pages in
-`.teststudio/pages.json`, then helps the user act on the result.
+Runs Test Studio's accessibility scan (axe-core plus its own keyboard, UI and clickable-area checks, and the ts-audit
+skill's own checks) over the pages in `.teststudio/pages.json`, then helps the user act on the result.
 
 **The scan itself is a script, not you.** The same pages must give the same issues every time, or "new" and "no longer
 found" mean nothing. Your job is to run the script, read its summary, check its issues against the source, explain
@@ -23,6 +23,10 @@ it and help fix it.
   pipelines). Never read, print or copy a session file, and never handle credentials.
 - **Don't edit `teststudio.json`, `pages.json` or `marks/`** unless the user asks. Marks are written only by
   `scripts/mark.mjs`, never by hand. Asking to exclude a route from scans counts as asking to change `excludeRoutes`.
+- **A scan is an audit's desktop setup.** A scan runs the audit's checks too, so a finished standard (or deep)
+  desktop scan under 2 hours old stands in for the desktop setup of an audit of the same pages: the audit doesn't
+  check them again there, unless the audit is run with `--rescan` (after fixes: the ts-audit skill says when). Suggest an audit only when the user needs the criterion-by-criterion picture, other
+  setups (phone, tablet, other browsers) or the director's summary; for finding and fixing issues, a scan is enough.
 - **A likely false positive is your judgment, not a fact.** Call it "likely a false positive" until the user
   confirms it, and only a confirmed one becomes a mark.
 

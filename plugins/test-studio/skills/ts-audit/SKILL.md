@@ -5,7 +5,7 @@ description: Audit a web app's pages against every WCAG 2.2 A and AA criterion w
 
 # ts-audit
 
-Runs Test Studio's scan in every setup this machine supports, adds checks the scan doesn't do (label in name,
+Runs Test Studio's scan in each chosen setup this machine supports (desktop, iPhone 15 and iPad Pro 11 unless told otherwise), adds checks the scan doesn't do (label in name,
 orientation, content on hover, focus hidden under sticky content, focus or input changing the page, unannounced
 status messages, field and focus-indicator contrast, input purpose, instructions by color or place, sign-in paste,
 placeholder headings and labels, dragging and gestures, moving and flashing content, actions on press, and across
@@ -44,6 +44,15 @@ explain it and help fix it.
   person" or "Not tested here".
 - **Sign-in is the ts-auth skill's job**, and marks are the ts-scan skill's (`mark.mjs`): an audit honours the repo's
   marks.
+- **A recent scan is the desktop setup.** The desktop setup reuses the newest scan that checked the same way: finished
+  under 2 hours ago, standard or deep depth, the app's browser with no device, and the same pages, checks, route
+  rules, sign-in state and data-changes setting. Its label says "(from scan <id>)": tell the user, and that a
+  change made since that scan isn't in the desktop results. Not with `--nvda` (NVDA must hear the setup run).
+- **`--rescan` after fixes.** Pass `--rescan` (the desktop setup checks every page again, no reuse) whenever the
+  source changed since the last scan: you fixed issues in this session, the user says pages were fixed or changed,
+  or they ask to rescan or recheck. When unsure whether anything changed, ask. After an audit with `--rescan`, no
+  later audit reuses a scan from before it. When
+  the user asks for a scan and an audit together, run the audit alone: it does both.
 
 ## Steps
 
@@ -53,9 +62,13 @@ explain it and help fix it.
    scan:
 
    ```bash
-   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path | --pending] [--nvda] [--device="iPhone 15"] [--area=Admin]
+   node "${CLAUDE_SKILL_DIR}/scripts/run-audit.mjs" --repo=<repo root> [--page=path | --pending] [--nvda] [--setups=<id>,<id>|all | --device="iPhone 15"] [--rescan] [--area=Admin]
    ```
 
+   - `--setups` when the user names setups or wants all of them: ids `desktop`, `firefox`, `webkit`, `iphone`,
+     `ipad`, `android-phone`, `android-tablet`, comma-separated, or `all`. Without it the audit runs `desktop`,
+     `iphone` and `ipad`; the others are listed as not run ("Not one of this audit's setups"). Mention them in one
+     line, not one by one, and offer `--setups=all` when the user wants Firefox, WebKit desktop or Android checked.
    - `--pending` when the user wants the open issues rechecked in every setup: each setup checks only the pages the
      master list (the ts-scan skill's step 9) has open issues on in that setup, and setups with none are listed as
      not run. Its criteria then cover only those pages: say so, and don't present it as a full audit.
@@ -65,12 +78,12 @@ explain it and help fix it.
      finished and resuming the others from the first page they didn't finish. With `--nvda`, NVDA's transcript then
      covers only what it heard after resuming: say so.
    - `--device` when the user wants the audit on one phone or tablet: that Playwright device profile alone, at
-     standard depth, instead of the seven setups. Names as in the ts-scan skill's `--device`. Criteria only a desktop
+     standard depth, instead of the chosen setups (not with `--setups`). Names as in the ts-scan skill's `--device`. Criteria only a desktop
      checks (content on hover, zoom, reflow and text spacing) are then "Not tested here", and NVDA listens only when
      the device runs in Chrome or Edge (Android profiles).
    - Follow it with the Monitor tool, exactly as the ts-scan skill does (`runtime/lib/watch.mjs`), and pass each
      event on as one short line.
-   - The setups, each skipped when its browser can't start: desktop in the app's browser (`browser` in
+   - The setups (the default three are desktop, iPhone 15 and iPad Pro 11), each skipped when its browser can't start: desktop in the app's browser (`browser` in
      teststudio.json; every check, standard depth), Firefox and WebKit desktop, iPhone 15 and iPad Pro 11 (WebKit),
      Pixel 7 and Galaxy Tab S9 (Chromium). All but the first are quick (one click deep) and leave out the keyboard
      walk and the UI check.
@@ -79,7 +92,7 @@ explain it and help fix it.
 3. **Read the summary** it prints (also `.teststudio/audits/<Area>/<id>/audit.json`):
    - `counts`: criteria by status. `criteria`: each one's status, and `why` for "Not tested here" and "Not
      applicable".
-   - `setups`: which ran and which didn't, with the reason. Mention every one that didn't.
+   - `setups`: which ran and which didn't, with the reason. Mention every one that didn't, with its reason; the setups left out of the audit can share one line.
    - `issues` and `review`: merged across setups, each with `criteria`, `pages`, `setups` and `screenshot` (the
      first setup's, when one was taken; the report shows it too).
    - `masterList`: what the audit changed in the master list (issues added, found again, no longer found, each with

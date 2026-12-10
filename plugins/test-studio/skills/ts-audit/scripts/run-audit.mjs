@@ -1,8 +1,12 @@
 // The ts-audit skill's one entry point. Claude runs it and reads the summary; it never drives the browser itself.
 //
-//   node run-audit.mjs [--repo=<dir>] [--page=path | --pending] [--nvda] [--device="iPhone 15"] [--area=Admin]
+//   node run-audit.mjs [--repo=<dir>] [--page=path | --pending] [--nvda] [--setups=<id>,<id>|all | --device="iPhone 15"] [--rescan] [--area=Admin]
 //   node run-audit.mjs [--repo=<dir>] --resume[=<id>]
 //
+// --setups picks the setups to run (ids: desktop, firefox, webkit, iphone, ipad, android-phone, android-tablet, or
+// all); the default is desktop, iphone and ipad. The others are listed in the report as not run. The desktop setup
+// reuses a recent scan that checked the same way (reusableScan); --rescan checks the pages again instead, for when
+// pages were fixed since that scan.
 // --resume carries on with an audit that was stopped, failed or was killed (the newest, or the one named), in its own
 // folder, with its setups, pages and settings: finished setups are kept as they are, and the others carry on from the
 // first page they didn't finish. NVDA's transcript then covers only what it heard after resuming. Each audit's
@@ -19,15 +23,15 @@
 // scan.json and report.html}. With --nvda (Windows, NVDA installed) NVDA listens while the desktop setup runs in a
 // visible window. Progress goes to stderr; stdout gets the summary. Exit codes as run-scan.mjs: 0 done, 2 usage,
 // 3 unreachable or nothing checked, 4 another job is running, 5 stopped or not finished (what was found so far is kept; --resume carries on).
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
+import { basename, join, relative } from 'node:path';
 import { combine, renderAudit } from './audit-report.mjs';
 import { writeStatusReport } from './status-report.mjs';
 import { nvdaPath, screenLocked, startListening, stopListening, spokenLines, transcript } from './nvda.mjs';
 
 const runtime = new URL('../../../runtime/lib/', import.meta.url);
 const scanScripts = new URL('../../ts-scan/scripts/', import.meta.url);
-const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering, initRepo, reportFileName, appTitle, namePart, runId, unfinishedRun } = await import(new URL('repo.mjs', runtime));
+const { FOLDER, UserError, run, requireRepo, loadSettings, readJson, isLoopback, isChromium, lockRepo, ensureAnswering, initRepo, reportFileName, appTitle, namePart, runId, unfinishedRun, scanFolders } = await import(new URL('repo.mjs', runtime));
 const { ensurePackages, runScript, deviceProfile } = await import(new URL('runtime.mjs', runtime));
 const { checkRepo, resolveSession } = await import(new URL('session.mjs', runtime));
 const { startProgress } = await import(new URL('progress.mjs', runtime));
@@ -40,6 +44,43 @@ const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(na
 const flag = name => process.argv.includes(`--${name}`);
 const fail = (code, message) => { throw new UserError(code, message); };
 const writeJson = (file, value) => { writeFileSync(file + '.tmp', JSON.stringify(value, null, 2)); renameSync(file + '.tmp', file); };
+
+/** How old a scan can be for the desktop setup to reuse it instead of scanning again. */
+const REUSE_HOURS = 2;
+
+/**
+ * The newest scan the desktop setup can use as its own: finished within REUSE_HOURS, with the audit's checks, at
+ * standard or deep depth, in the same browser with no device, and with the same standard, pages, checks, route rules,
+ * sign-in state and data-changes setting as the setup's input, and not older than the last audit run with --rescan
+ * (pages were fixed since). Null when there's none.
+ */
+function reusableScan(repo, want, standard) {
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const audits = join(repo, FOLDER, 'audits');
+  // Only audits/<Area>/<id>/run.json: every audit is kept, so a recursive listing would read all their files.
+  let rescanned = 0;
+  if (existsSync(audits)) for (const area of readdirSync(audits, { withFileTypes: true }).filter(d => d.isDirectory())) {
+    for (const id of readdirSync(join(audits, area.name))) {
+      const f = join(audits, area.name, id, 'run.json');
+      if (existsSync(f)) { const r = readJson(f); if (r.args?.rescan) rescanned = Math.max(rescanned, Date.parse(r.started)); }
+    }
+  }
+  for (const s of scanFolders(repo).reverse()) {
+    const file = join(s.dir, 'run.json');
+    if (!existsSync(file)) continue;
+    const r = readJson(file), i = r.input;
+    if (Date.now() - Date.parse(r.started) > REUSE_HOURS * 3600e3 || Date.parse(r.started) < rescanned) continue;
+    if (!r.finished || !i.audit || r.device || r.browser !== want.browser || r.standard !== standard || !['standard', 'deep'].includes(r.depth)) continue;
+    if (i.baseUrl !== want.baseUrl || i.signedIn !== want.signedIn || i.allowDataChanges !== want.allowDataChanges) continue;
+    if (!same(i.checks, want.checks) || !same(i.exclude, want.exclude) || !same(i.pages, want.pages)) continue;
+    if (readJson(join(s.dir, 'scan.json')).stopped) continue;
+    return { ...s, media: r.media === true };
+  }
+  return null;
+}
+
+/** The setups an audit runs when --setups doesn't name them: desktop in the app's browser, iPhone 15 and iPad Pro 11. */
+const DEFAULT_SETUPS = ['desktop', 'iphone', 'ipad'];
 
 /**
  * The setups an audit can run, in order. The desktop setup in the app's browser runs every check; the others are
@@ -69,13 +110,19 @@ await run(async () => {
   const settings = loadSettings(repo);
   const { baseUrl, standard } = settings;
   const resumeArg = process.argv.find(a => a === '--resume' || a.startsWith('--resume='));
-  if (resumeArg && (arg('page') || flag('pending') || flag('nvda') || arg('device') || arg('area'))) fail(2, '--resume carries on with the earlier audit\'s setups, pages and settings: give it alone.');
+  if (resumeArg && (arg('page') || flag('pending') || flag('nvda') || arg('device') || arg('setups') || flag('rescan') || arg('area'))) fail(2, '--resume carries on with the earlier audit\'s setups, pages and settings: give it alone.');
   if (flag('pending') && arg('page')) fail(2, 'Give --page or --pending, not both.');
+  if (arg('device') && arg('setups')) fail(2, 'Give --setups or --device, not both: --device audits in that one device.');
+  // --setups: ids from the full list, or all.
+  const allIds = setups(settings.browser, null).map(s => s.id);
+  const setupsArg = arg('setups') === 'all' ? allIds : arg('setups')?.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  const unknown = (setupsArg ?? []).filter(x => !allIds.includes(x));
+  if (unknown.length || setupsArg?.length === 0) fail(2, `Unknown setup${unknown.length === 1 ? '' : 's'} in --setups: ${unknown.join(', ') || '(none)'}. Use ${allIds.join(', ')}, or all.`);
   lockRepo(repo);
   // --resume: the unfinished audit, whose run.json has its settings, its setups' pages and which setups finished.
   const prior = resumeArg ? unfinishedRun(repo, 'audits', resumeArg.slice('--resume='.length) || true) : null;
   if (prior && prior.run.baseUrl !== baseUrl) fail(2, `Audit ${prior.id} checked ${prior.run.baseUrl}, and baseUrl is now ${baseUrl}. Start a new audit instead.`);
-  const args = prior?.run.args ?? { page: arg('page') ?? null, pending: flag('pending'), nvda: flag('nvda'), device: arg('device') ?? null, area: arg('area') ?? null };
+  const args = prior?.run.args ?? { page: arg('page') ?? null, pending: flag('pending'), nvda: flag('nvda'), device: arg('device') ?? null, setups: setupsArg ?? DEFAULT_SETUPS, rescan: flag('rescan'), area: arg('area') ?? null };
   const { pending } = args;
   const areaArg = args.area ?? undefined;
   const browser = prior?.run.browser ?? settings.browser;
@@ -105,10 +152,12 @@ await run(async () => {
   // The pages each setup checks: the same for every setup, or with --pending, those with open issues in that setup.
   const list = master.load(repo);
   const plan = prior?.run.plan ?? setups(browser, device);
+  // The setups this audit runs: the device alone, or --setups (an audit from before --setups ran them all).
+  const chosen = device || !args.setups ? plan : plan.filter(s => args.setups.includes(s.id));
   const keyOf = setup => master.setupKey(setup.browser, setup.device);
   const pagesOf = new Map(prior ? Object.entries(prior.run.pagesOf) : []);
   if (prior) { /* a resumed audit keeps its setups' pages */ } else if (pending) {
-    for (const setup of plan) {
+    for (const setup of chosen) {
       const names = master.pendingPages(list, keyOf(setup));
       if (!names.length) continue;
       const named = pagesNamed({ repo, settings, names });
@@ -121,7 +170,7 @@ await run(async () => {
     }
   } else {
     const pages = await pagesToCheck({ repo, settings, session: found, progress, page: args.page });
-    for (const setup of plan) pagesOf.set(setup.id, pages);
+    for (const setup of chosen) pagesOf.set(setup.id, pages);
   }
   const allPages = [...new Map([...pagesOf.values()].flat().map(p => [`${p.url}|${p.view ?? ''}`, p])).values()];
   progress.note(`auditing ${allPages.length} ${allPages.length === 1 ? 'page or view' : 'pages and views'}, ${session ? 'signed in' : 'signed out'}`);
@@ -149,16 +198,39 @@ await run(async () => {
 
   const runs = [], skipped = [], events = [];
   let speech = [], stopped = false, unfinished = false, sessionExpired = false;
-  for (const [n, setup] of plan.entries()) {
+  for (const setup of plan) {
+    if (!chosen.includes(setup)) { skipped.push({ setup, reason: 'Not one of this audit\'s setups (add it with --setups).' }); continue; }
+    const n = chosen.indexOf(setup);
     const pages = pagesOf.get(setup.id);
     if (!pages) { skipped.push({ setup, reason: 'The master list has no open issues on its pages in this setup.' }); continue; }
     const outDir = join(auditDir, setup.id);
-    if (setupsDone[setup.id] && existsSync(join(outDir, 'scan.json'))) { runs.push({ setup, scan: readJson(join(outDir, 'scan.json')), ...setupsDone[setup.id] }); continue; }
+    const labelled = from => from ? { ...setup, label: `${setup.label} (from scan ${from})` } : setup;
+    if (setupsDone[setup.id] && existsSync(join(outDir, 'scan.json'))) { runs.push({ setup: labelled(setupsDone[setup.id].from), scan: readJson(join(outDir, 'scan.json')), ...setupsDone[setup.id] }); continue; }
+    const checks = settings.checks;
+    const setupChecks = { crawl: checks.crawl !== false, keyboard: setup.keyboard && checks.keyboard !== false, uiCheck: !!setup.full && !setup.device && checks.uiCheck !== false, tree: setup.keyboard && checks.tree !== false };
+    // The desktop setup reuses a recent scan that checked the same way (scans run the audit's checks too), unless
+    // NVDA is to listen, which needs the setup run now, or --rescan says pages were fixed since.
+    const reuse = setup.id === 'desktop' && !args.rescan && !(listen && nvda && !nvdaReason) && !existsSync(join(outDir, 'checkpoint.json'))
+      ? reusableScan(repo, { browser: setup.browser, baseUrl, signedIn: !!session, allowDataChanges, checks: setupChecks, exclude: settings.excludeRoutes, pages: scanTargets(pages) }, standard) : null;
+    if (reuse) {
+      process.stderr.write(`Setup ${n + 1} of ${chosen.length}: ${setup.label}, from scan ${reuse.id} (same pages and checks, under ${REUSE_HOURS} hours old)\n`);
+      rmSync(outDir, { recursive: true, force: true });
+      cpSync(reuse.dir, outDir, { recursive: true, filter: src => src === reuse.dir || !/^(summary|run|input|checkpoint)\.json$|_AccessibilityScan_.*\.html$/.test(basename(src)) });
+      const scan = readJson(join(outDir, 'scan.json'));
+      delete scan.reportFile;
+      writeJson(join(outDir, 'scan.json'), scan);
+      writeReport(repo, outDir);
+      const done = { media: reuse.media, ran: ['audit', ...Object.entries({ crawl: setupChecks.crawl, keyboard: setupChecks.keyboard, 'ui-check': setupChecks.uiCheck }).filter(([, on]) => on).map(([c]) => c)], from: reuse.id };
+      runs.push({ setup: labelled(reuse.id), scan, ...done });
+      setupsDone[setup.id] = done;
+      saveRun(false);
+      continue;
+    }
     const available = engines[setup.browser];
     if (available !== true) { skipped.push({ setup, reason: `${setup.browser} can't be started here (${available ?? 'unknown'}).` }); continue; }
     if (stopped) { unfinished = true; skipped.push({ setup, reason: sessionExpired ? 'The saved sign-in expired.' : 'The audit was stopped.' }); continue; }
-    progress.step(`setup ${n + 1} of ${plan.length}: ${setup.label}`);
-    process.stderr.write(`Setup ${n + 1} of ${plan.length}: ${setup.label}\n`);
+    progress.step(`setup ${n + 1} of ${chosen.length}: ${setup.label}`);
+    process.stderr.write(`Setup ${n + 1} of ${chosen.length}: ${setup.label}\n`);
 
     // NVDA listens to the desktop setup only, in a visible window kept in front, which a locked screen doesn't allow.
     if (setup.full && listen && nvda && !nvdaReason && !isChromium(setup.browser)) nvdaReason = `NVDA listens only to Chrome, Edge or Chromium here, and ${setup.label} runs in ${setup.browser}.`;
@@ -167,12 +239,11 @@ await run(async () => {
     if (setup.full && listen && nvda && !nvdaReason && !listening) nvdaReason = 'NVDA didn\'t start with its speech log.';
 
     mkdirSync(outDir, { recursive: true });
-    const checks = settings.checks;
     const checkpoint = join(outDir, 'checkpoint.json');
     const input = {
       baseUrl, pages: scanTargets(pages), storageState: session, loginPath: null, signedIn: !!session,
       allowDataChanges, keepDestructiveGuard: true, exclude: settings.excludeRoutes,
-      checks: { crawl: checks.crawl !== false, keyboard: setup.keyboard && checks.keyboard !== false, uiCheck: !!setup.full && !setup.device && checks.uiCheck !== false, tree: setup.keyboard && checks.tree !== false },
+      checks: setupChecks,
       depth: setup.full ? 'standard' : 'quick', outDir, headless: !listening, foreground: !!listening,
       audit: true, device: setup.device ?? null, resume: existsSync(checkpoint),
     };

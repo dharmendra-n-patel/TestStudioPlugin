@@ -115,12 +115,15 @@ await run(async () => {
     exclude: settings.excludeRoutes,
     checks: { crawl: checks.crawl !== false, keyboard: chromium && checks.keyboard !== false, uiCheck: depth !== 'quick' && !device && checks.uiCheck !== false, tree: chromium && checks.tree !== false },
     depth, outDir, headless: true, device: device?.name ?? null,
+    // The audit's own checks too, so a standard desktop scan can stand in for an audit's desktop setup (run-audit.mjs).
+    audit: true,
   };
   // What --resume needs, without the sign-in (found again when it resumes), and whether the scan finished.
   const elapsed = () => (prior?.run.elapsedMs ?? 0) + Date.now() - partStarted;
+  let media = false;
   const saveRun = finished => writeJson(join(outDir, 'run.json'), {
-    started: started.toISOString(), area: areaArg ?? null, depth, browser, device: device?.name ?? null,
-    input: { ...input, storageState: null, resume: undefined }, elapsedMs: elapsed(), finished,
+    started: started.toISOString(), area: areaArg ?? null, depth, browser, device: device?.name ?? null, standard,
+    input: { ...input, storageState: null, resume: undefined }, media, elapsedMs: elapsed(), finished,
   });
   saveRun(false);
   const inputFile = join(outDir, 'input.json');
@@ -148,6 +151,7 @@ await run(async () => {
   // Pages left unchecked (a stop, or the scan script failing) make it a partial result, like a stop.
   const raw = readJson(rawFile);
   const stoppedByUser = raw.stopped, finished = !(raw.remaining > 0);
+  media = raw.media === true;
   if (!finished) raw.stopped = true;
   const scan = build(raw, {
     ...appTitle(settings, areaArg), baseUrl, standard, browser, device: device?.name ?? null, depth,
@@ -180,7 +184,7 @@ await run(async () => {
   const rule = new Map(scan.rules.map(r => [r.id, r]));
 
   // The master list: this scan's issues added, found again or no longer found, for this setup and the pages it checked.
-  const ran = Object.entries({ crawl: input.checks.crawl, keyboard: input.checks.keyboard, 'ui-check': input.checks.uiCheck }).filter(([, on]) => on).map(([c]) => c);
+  const ran = [...(input.audit ? ['audit'] : []), ...Object.entries({ crawl: input.checks.crawl, keyboard: input.checks.keyboard, 'ui-check': input.checks.uiCheck }).filter(([, on]) => on).map(([c]) => c)];
   const listed = master.record(list, { scan, run: id, at: started.toISOString(), browser, device: device?.name, ran, marks, repo, dir: outDir });
   const listReport = master.save(repo, list);
   const where = e => ({ rule: e.rule, target: e.target, page: e.page });
