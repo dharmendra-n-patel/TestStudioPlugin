@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+- **WCAG 2.2 AA by default:** scans and audits use WCAG 2.2 AA unless `teststudio.json` says `"standard": "Wcag21AA"`; a misspelt or differently cased value no longer drops to 2.1.
 - **README:** a short guide anyone can follow (set up, three steps to check a site, reading and fixing results). The full details moved, unchanged, to `docs/REFERENCE.md`.
 - **Audit setups:** an audit now runs desktop (the app's browser), iPhone 15 and iPad Pro 11 by default, instead of all seven setups. `--setups=<ids>` picks others (`desktop`, `firefox`, `webkit`, `iphone`, `ipad`, `android-phone`, `android-tablet`) or `--setups=all`; setups left out are listed in the report as not run. Audits resumed from before this change keep all seven.
 - **Scans run the audit's checks:** a scan now also runs the audit's own checks (label in name, focus covered or changing the page, hover, motion and flashing, status messages and the checks across pages), so it finds those issues too, and takes longer.

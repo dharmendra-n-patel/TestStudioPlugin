@@ -35,7 +35,10 @@ export function writeJson(file, value) {
   renameSync(file + '.tmp', file);
 }
 
-/** teststudio.json with the defaults; a newer format than this knows is refused. */
+/**
+ * teststudio.json with the defaults; a newer format than this knows is refused. The standard is WCAG 2.2 AA unless
+ * it says Wcag21AA (in any case): a misspelt value doesn't quietly drop to 2.1.
+ */
 export function loadSettings(repo) {
   const s = readJson(join(repo, FOLDER, 'teststudio.json'));
   if ((s.format ?? 0) > FORMAT) throw new UserError(2, 'teststudio.json was written by a newer version of the test-studio plugin. Update the plugin.');
@@ -43,6 +46,7 @@ export function loadSettings(repo) {
     baseUrl: 'http://localhost:5000', includeRoutes: [], excludeRoutes: [], startPages: [], standard: 'Wcag22AA',
     allowDataChanges: false, browser: 'chrome', testBrowsers: [], ...s,
     checks: { crawl: true, keyboard: true, uiCheck: true, tree: true, ...(s.checks ?? {}) },
+    standard: /^wcag21aa$/i.test(String(s.standard ?? '').trim()) ? 'Wcag21AA' : 'Wcag22AA',
   };
 }
 

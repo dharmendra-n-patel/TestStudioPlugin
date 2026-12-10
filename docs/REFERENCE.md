@@ -259,7 +259,7 @@ Scans are compared only when the app's URL, the standard, the browser engine and
 | `startPages` | `[]` | Paths nothing links to, such as `["/a11y"]`. Discovery starts from them too. |
 | `includeRoutes` | `[]` | When set, only matching paths are discovered and scanned. Whole-path patterns with `*`, such as `"/projects/*"`. |
 | `excludeRoutes` | `[]` | Paths never discovered, scanned or clicked through to, such as `"/admin/*"`. |
-| `standard` | `"Wcag22AA"` | `"Wcag21AA"` counts only WCAG 2.1 A and AA failures. |
+| `standard` | `"Wcag22AA"` | WCAG 2.2 AA. `"Wcag21AA"` counts only WCAG 2.1 A and AA failures; any other value means 2.2 AA. |
 | `browser` | `"chrome"` | `"msedge"` uses Edge. Scans also run in `"firefox"` or `"webkit"`, without the keyboard checks and the accessibility tree; discovery and sign-in need Chrome or Edge. |
 | `allowDataChanges` | `false` | Lets discovery send one marked message in a chat box (an app's iframe included), which it deletes afterwards where it can, and scans replay that message to check what the app shows once it answers. Scans never click controls that change data themselves (Save, Submit, Send and the like). An audit also chooses options in lists, presses single keys with nothing focused, and types wrong values into required and formatted fields (without submitting), to check what changes the page, single-key shortcuts and error messages. Only on a localhost URL. Controls that look destructive (Delete, Remove) are never clicked, either way. |
 | `checks` | all `true` | `crawl` (clicking through controls), `keyboard` (Tab order and focus), `uiCheck` (zoom, reflow, text spacing), `tree` (saving the accessibility tree). |
