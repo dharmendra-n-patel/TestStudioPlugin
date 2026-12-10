@@ -216,19 +216,23 @@ export const focusObscured = async page => {
 
 /**
  * Message-like elements on screen now (alerts, validation and success messages, toasts) and whether a screen reader
- * hears them: inside a live region, or the focused element (or what describes it).
+ * hears them: inside a live region, the focused element (or what describes it), or inside a dialog that has focus
+ * itself (as a dialog just opened does: the user is in it, and its content isn't a message). An element holding form
+ * fields isn't a message, whatever its class says (a "feedback-radio-list" of rating buttons).
  */
 export const statusMessages = page => inFrames(page, () => {
   const { cssPath, html, visible } = window.__ts;
   const LIVE = '[aria-live]:not([aria-live="off"]), [role=status], [role=alert], [role=log], output';
+  const FIELD = 'input:not([type=hidden]), select, textarea, [role=textbox], [role=radio], [role=checkbox], [role=combobox], [role=slider], [role=spinbutton]';
   const sel = '[class*=alert], [class*=error], [class*=success], [class*=valid], [class*=toast], [class*=snackbar], [class*=notification], [class*=message], [class*=feedback]';
   const a = document.activeElement;
   const describing = new Set((a?.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
-  const found = [...document.querySelectorAll(sel)].filter(e => visible(e) && !e.closest('[aria-hidden="true"], dialog:not([open])'));
+  const focusedDialog = a && a.matches('dialog, [role=dialog], [role=alertdialog]') ? a : null;
+  const found = [...document.querySelectorAll(sel)].filter(e => visible(e) && !e.closest('[aria-hidden="true"], dialog:not([open])') && !e.matches(FIELD) && !e.querySelector(FIELD));
   // The outermost of nested matches, so one message is one finding.
   return found.filter(e => !found.some(o => o !== e && o.contains(e))).map(e => ({
     text: (e.innerText || '').replace(/\s+/g, ' ').trim(),
-    heard: !!e.closest(LIVE) || !!e.querySelector(LIVE) || (!!a && (e.contains(a) || describing.has(e.id))),
+    heard: !!e.closest(LIVE) || !!e.querySelector(LIVE) || (!!a && (e.contains(a) || describing.has(e.id))) || !!focusedDialog?.contains(e),
     sel: cssPath(e), html: html(e),
   })).filter(m => m.text && m.text.length <= 200);
 }).then(per => fromFrames(per, ['sel'])).catch(() => []);

@@ -268,9 +268,10 @@ export async function runScannerChecks(page) {
     }
     add('ts-duplicate-name', true, dup);
 
-    // Fields a sighted user sees no label for: named only by aria-label, title or a placeholder (a field named by nothing
-    // is axe's "label" rule). A button just after the field (a search box and its Search button) may serve as its
-    // label (WCAG technique G167), so those are for a person to judge.
+    // Fields a sighted user sees no label for: named only by aria-label, a visually hidden <label> (sr-only), title or
+    // a placeholder (a field named by nothing is axe's "label" rule). The name is taken in the accessible-name order, and
+    // the message says which one it is, so a hidden label isn't reported as missing. A button just after the field (a
+    // search box and its Search button) may serve as its label (WCAG technique G167), so those are for a person to judge.
     const shown = n => visible(n) && !srOnly(n, getComputedStyle(n)) && !!(n.innerText || '').trim();
     const unlabelled = [], judge = [];
     for (const e of document.querySelectorAll('input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]), select, textarea, ' +
@@ -279,16 +280,24 @@ export async function runScannerChecks(page) {
       if ([...(e.labels || [])].some(shown)) continue;
       const labelledBy = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => id && document.getElementById(id)).filter(Boolean);
       if (labelledBy.some(shown)) continue;
-      const by = labelledBy.length ? 'aria-labelledby, pointing at hidden text' : ['aria-label', 'title', 'placeholder'].find(a => (e.getAttribute(a) || '').trim());
-      if (!by) continue;
-      const name = (labelledBy.length ? labelledBy.map(l => l.textContent).join(' ') : e.getAttribute(by)).replace(/\s+/g, ' ').trim();
+      const attr = a => (e.getAttribute(a) || '').trim();
+      const hiddenLabel = [...(e.labels || [])].map(l => l.textContent).join(' ').trim();
+      const [by, text] = labelledBy.length ? ['aria-labelledby, pointing at hidden text', labelledBy.map(l => l.textContent).join(' ')]
+        : attr('aria-label') ? ['aria-label', attr('aria-label')]
+        : hiddenLabel ? ['a visually hidden <label>', hiddenLabel]
+        : attr('title') ? ['title', attr('title')]
+        : attr('placeholder') ? ['placeholder', attr('placeholder')]
+        : [];
+      const name = (text || '').replace(/\s+/g, ' ').trim();
       if (!name) continue;
       const box = e.parentElement?.parentElement || e.parentElement;
       const button = [...box.querySelectorAll('button, input[type=submit], input[type=button], [role=button]')]
         .find(b => visible(b) && (e.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+      const placeholder = attr('placeholder');
       const summary = by === 'placeholder'
         ? `Its only label is the placeholder "${name}", which disappears once something is typed.`
-        : `It is named "${name}" (${by}), but no label is shown.`;
+        : `It is named "${name}" (${by}), so screen readers announce it, but no label is shown.` +
+          (placeholder ? ` The only visible cue is the placeholder "${placeholder}", which disappears once something is typed.` : '');
       (button ? judge : unlabelled).push({ target: cssPath(e), html: html(e),
         summary: button ? `${summary} The button "${(button.innerText || button.value || button.getAttribute('aria-label') || '').trim()}" after it may serve as its label; check that its purpose is clear without one.` : summary });
     }
@@ -650,7 +659,9 @@ let PNG;
  * from pixels: the element's text is hidden, the area it covered is photographed, and the text color is compared with
  * every background pixel there. Where even the darkest 2% pass (4.5:1, or 3:1 for large text), the item is dropped;
  * otherwise it stays to review with the ratio measured. Text that is see-through, under opacity or filled with a
- * gradient isn't measured. Returns the results with emptied ones left out.
+ * gradient isn't measured. A gradient behind the text is first worked out from its colors (gradientContrast), which
+ * takes no screenshot, so a table of many cells over a scroll-shadow background doesn't use up the screenshots.
+ * Returns the results with emptied ones left out.
  */
 export async function pixelContrast(page, results) {
   PNG ??= createRequire(import.meta.url)('pngjs').PNG;
@@ -658,14 +669,90 @@ export async function pixelContrast(page, results) {
   for (const r of results.filter(r => r.id === 'color-contrast' && r.review)) {
     const kept = [];
     for (const n of r.nodes) {
+      if (/gradient/i.test(n.summary)) {
+        const g = await gradientContrast(page, n.target).catch(() => null);
+        if (g && g.ratio >= g.needed) continue;
+      }
       const v = budget-- > 0 ? await measure(page, n.target).catch(() => null) : null;
       if (v && v.ratio >= v.needed) continue;
       if (v) n.summary += `\nMeasured from the screenshot, the text has a contrast of ${v.ratio.toFixed(2)}:1 against what's behind it, where ${v.needed}:1 is needed.`;
+      else if (budget < 0) n.summary += `\nNot measured from a screenshot: only the first ${MAX_PIXEL_CONTRAST} such items in a page or view are.`;
       kept.push(n);
     }
     r.nodes = kept;
   }
   return results.filter(r => r.nodes.length);
+}
+
+/**
+ * The lowest contrast text can have over the gradients behind it, from their colors alone: the element and its parents
+ * are layered from the first opaque background up, and each gradient layer may or may not cover the text, at any point
+ * along its color stops (sampled in tenths, interpolated as browsers do, with premultiplied alpha). Where position
+ * decides, this is the worst case, so a pass is certain; a fail isn't, and pixelContrast then measures it. Null (not
+ * worked out) for an image behind the text, opacity, filters or blending, see-through text over an unknown backdrop,
+ * or no opaque background found.
+ */
+async function gradientContrast(page, target) {
+  const at = await targetFrame(page, target);
+  const el = at && (await at.frame.frame.evaluateHandle(findTarget, at.sel).catch(() => null))?.asElement();
+  if (!el) return null;
+  try {
+    return await el.evaluate(e => {
+      const rgba = s => { const m = String(s).match(/[\d.]+/g); return m && m.length >= 3 ? [+m[0], +m[1], +m[2], m[3] === undefined ? 1 : +m[3]] : null; };
+      const over = (a, b) => [0, 1, 2].map(i => a[i] * a[3] + b[i] * (1 - a[3]));
+      const lum = c => c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+      // background-image layers, split at the commas between them (not those inside a gradient's parentheses).
+      const layersOf = img => { const out = []; let depth = 0, from = 0; for (let i = 0; i < img.length; i++) { const c = img[i]; if (c === '(') depth++; else if (c === ')') depth--; else if (c === ',' && !depth) { out.push(img.slice(from, i)); from = i + 1; } } out.push(img.slice(from)); return out.map(l => l.trim()); };
+      // The colors a gradient can show: its stops and nine steps between each pair, in premultiplied alpha.
+      const samplesOf = stops => {
+        const out = [];
+        for (let k = 0; k < stops.length; k++) {
+          out.push(stops[k]);
+          const a = stops[k], b = stops[k + 1];
+          if (b) for (let t = 0.1; t < 0.95; t += 0.1) {
+            const al = a[3] + (b[3] - a[3]) * t;
+            out.push(al ? [0, 1, 2].map(j => (a[j] * a[3] + (b[j] * b[3] - a[j] * a[3]) * t) / al).concat(al) : [0, 0, 0, 0]);
+          }
+        }
+        return out;
+      };
+      const s = getComputedStyle(e), fg = rgba(s.color);
+      if (!fg || /text/.test(s.backgroundClip + s.webkitBackgroundClip)) return null;
+      const chain = [];
+      let base = null;
+      for (let n = e; n; n = n.parentElement) {
+        const st = getComputedStyle(n);
+        if (+st.opacity < 1 || st.filter !== 'none' || st.mixBlendMode !== 'normal') return null;
+        chain.push(st);
+        const bg = rgba(st.backgroundColor);
+        if (bg && bg[3] === 1) { base = bg; break; }
+      }
+      if (!base) return null;
+      let colors = [base.slice(0, 3)];
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const st = chain[i], bg = rgba(st.backgroundColor);
+        if (i < chain.length - 1 && bg && bg[3] > 0) colors = colors.map(c => over(bg, c));
+        if (st.backgroundImage === 'none') continue;
+        // The first layer is painted on top, so they're laid from the last.
+        for (const layer of layersOf(st.backgroundImage).reverse()) {
+          if (!/^(repeating-)?(linear|radial|conic)-gradient\(/.test(layer)) return null;
+          const stops = (layer.match(/rgba?\([^)]*\)/g) || []).map(rgba);
+          if (stops.length < 2 || stops.some(x => !x)) return null;
+          const next = new Map(colors.map(c => [c.map(Math.round).join(), c]));
+          for (const c of colors) for (const sm of samplesOf(stops)) { const v = over(sm, c); next.set(v.map(Math.round).join(), v); }
+          colors = [...next.values()];
+          if (colors.length > 5000) return null;
+        }
+      }
+      let ratio = Infinity;
+      for (const c of colors) {
+        const f = lum(over(fg, c)), b = lum(c);
+        ratio = Math.min(ratio, (Math.max(f, b) + 0.05) / (Math.min(f, b) + 0.05));
+      }
+      const px = parseFloat(s.fontSize), bold = +s.fontWeight >= 700;
+      return { ratio, needed: px >= 24 || (bold && px >= 18.66) ? 3 : 4.5 };
+    });
+  } finally { await el.dispose(); }
 }
 
 async function measure(page, target) {

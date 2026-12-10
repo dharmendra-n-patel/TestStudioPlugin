@@ -287,7 +287,7 @@
   "ts-visible-label": {
    "source": "scanner",
    "help": "Fields must have a visible label",
-   "description": "The field is named only by aria-label, title or its placeholder, so a sighted user sees no label (a placeholder disappears once something is typed). Show a <label> for it, or point aria-labelledby at visible text.",
+   "description": "The field is named only by aria-label, a visually hidden (sr-only) <label>, title or its placeholder, so screen readers announce it but a sighted user sees no label (a placeholder disappears once something is typed). Show a <label> for it, or point aria-labelledby at visible text.",
    "helpUrl": "https://www.w3.org/WAI/WCAG21/Understanding/labels-or-instructions.html",
    "impact": "serious",
    "tags": [
