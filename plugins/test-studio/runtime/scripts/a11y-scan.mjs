@@ -22,7 +22,7 @@ import { layoutOf } from './layout.mjs';
 import { changesData, describeStep, looksDestructive, mayChangeData, replaySteps, stepLocator } from './click-steps.mjs';
 import {
   INIT_SCRIPT, readLive, runAxe, runScannerChecks, textCheck, reflowCheck, drawOverlay, rectsFor, highlight, clearHighlight,
-  tabWalk, analyzeWalk, dialogCheck, analyzeDialog, toResults, axTree, focusedAxNode, inFrames, focusedDoc, pixelContrast,
+  tabWalk, analyzeWalk, dialogCheck, analyzeDialog, toResults, axTree, focusedAxNode, inFrames, focusedDoc, pixelContrast, verifyAxe,
 } from './a11y-checks.mjs';
 import {
   hasMedia, labelInName, fieldContrast, hoverContent, focusObscured, statusMessages, unheardMessages, orientationCheck, markupChecks, movingContent,
@@ -364,6 +364,7 @@ async function capture(pagePath, title, steps, url, snap, events = []) {
   const axe = await runAxe(page, AXE_TAGS);
   if (axe.missing) throw new Error('axe-core didn\'t load into the page. Run npm install in the workspace.');
   raw.axeVersion = axe.version;
+  await verifyAxe(page, axe);
   state.results.push(...await pixelContrast(page, axe.results));
   state.passes = axe.passes;
   state.results.push(...await runScannerChecks(page).catch(() => []));
@@ -427,7 +428,7 @@ async function uiCheck(state) {
   const axeItems = state.results.filter(r => !r.review && ['color-contrast', 'target-size'].includes(r.id)).flatMap(r => r.nodes.map(n => ({ ruleId: r.id, target: n.target, summary: n.summary })));
   const axeRects = await rectsFor(page, axeItems.map(x => x.target)).catch(() => []);
   await shoot('desktop', [...baseline, ...axeItems.map((x, i) => ({ ...x, rect: axeRects[i] }))]);
-  findings.push(...baseline.map(x => ({ id: x.ruleId, review: false, target: x.target, html: x.html, summary: x.summary })));
+  findings.push(...baseline.map(x => ({ id: x.ruleId, review: !!x.review, target: x.target, html: x.html, summary: x.summary })));
 
   // The same page re-laid out: only what's newly wrong there is reported under that variant's rule. An element is
   // reported once, under the first variant it fails in: a cell cut off at 640 px is cut off at 320 px too.
@@ -439,7 +440,7 @@ async function uiCheck(state) {
     const items = [...tag([...t.clipped, ...t.overlap].filter(x => !known.has(x.target)), ruleId), ...(extra ? tag(await extra(), ruleId) : [])];
     items.forEach(x => known.add(x.target));
     await shoot(name, items);
-    findings.push(...items.map(x => ({ id: ruleId, review: false, target: x.target, html: x.html, summary: `${name === 'spacing' ? 'With text spacing increased' : `At ${name === 'reflow' ? 320 : 640} px wide`}: ${x.summary}` })));
+    findings.push(...items.map(x => ({ id: ruleId, review: !!x.review, target: x.target, html: x.html, summary: `${name === 'spacing' ? 'With text spacing increased' : `At ${name === 'reflow' ? 320 : 640} px wide`}: ${x.summary}` })));
     await teardown();
     await page.waitForTimeout(200);
   };
@@ -780,7 +781,7 @@ async function scanPage(target) {
     if (focusLost && !navigated && !dialog)
       await addFindings(state, [{ id: 'ts-focus-lost', review: false, target: lastClicked.sel, html: lastClicked.html,
         summary: `After ${steps.at(-1).replace(/^Click/, 'clicking')}, the page changed and focus went to the page itself.` }]);
-    if (audit && !navigated) await addFindings(state, unheardMessages(messagesBefore, await statusMessages(page), steps.at(-1)));
+    if (audit && !navigated) await addFindings(state, unheardMessages(messagesBefore, await statusMessages(page), steps.at(-1), [...events.map(e => ({ text: e.text })), ...await readLive(page)]));
 
     if (!navigated && path.length < MAX_DEPTH)
       // Never the same control twice in one path: a dialog's Close then its opener again is a loop, not a new state, and

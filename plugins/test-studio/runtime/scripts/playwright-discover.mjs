@@ -209,6 +209,27 @@ const resolvedLinks = new Set();
 // a page reached from another one): the start page and the clicks from there.
 const foundVia = new Map();
 const seenViews = new Set();
+// Views reached by a repeated control (a list's rows, a row's button, a menu toggle or what a toggle shows; not a tab,
+// a section link or a button of a short navigation, whose views are each a section of the page and kept by name) laid out like ones it already led to (the second, third...
+// conversation of a list, the dialog for another row): at most MAX_SAME_LAYOUT of each layout are kept, as many as the scan checks, and what the rest show
+// isn't clicked. The same kind of control there (the other rows) isn't clicked either once one leads to such a view, or
+// once two in a row lead to nothing new: no change (the row already open), or the layout the page already had (a
+// page that opens on one conversation, showing another). One that leads to a view kept starts the count again, so the
+// selected tab of a tab strip, which changes nothing, doesn't stop the others.
+const MAX_SAME_LAYOUT = 2, MAX_KIND_MISSES = 2;
+const viewLayouts = new Map();
+const fullKinds = new Set();
+const kindMisses = new Map();
+let sameLayoutViews = 0;
+// Per page, whatever was clicked first: a chat list's conversations under each month's toggle are one kind of row.
+const kindOf = job => job.step.kind ? `${job.url}|${frameKey(job.step)}${job.step.kind}` : null;
+const missed = (job, now = false) => {
+  const kind = kindOf(job);
+  if (!kind) return;
+  const n = (kindMisses.get(kind) ?? 0) + 1;
+  kindMisses.set(kind, n);
+  if (now || n >= MAX_KIND_MISSES) fullKinds.add(kind);
+};
 // Pages where a step typed a message (with --allow-data-changes), cleaned up once the crawl ends.
 const sentFrom = new Set();
 const pathOf = url => new URL(url).pathname.replace(/\/+$/, '').toLowerCase();
@@ -284,6 +305,7 @@ const dialogName = page => inFrames(page, () => {
 // to pick (a picker's records), not views, so they're left out.
 const clickables = page => inFrames(page, () => {
   const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+  const sig = x => x ? x.tagName.toLowerCase() + [...x.classList].sort().map(c => '.' + c).join('') : '';
   const out = [];
   for (const e of document.querySelectorAll('a[href], button, [role=button], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]')) {
     if (!e.checkVisibility() || e.closest('[aria-hidden="true"], [inert], [role=listbox], [role=option]') || e.hasAttribute('disabled')) continue;
@@ -299,7 +321,7 @@ const clickables = page => inFrames(page, () => {
     if (!text) continue;
     const css = e.tagName === 'BUTTON' ? 'button' : `[role="${e.getAttribute('role')}"]`;
     const nth = Array.from(document.querySelectorAll(css)).filter(x => norm(x.textContent).toLowerCase().includes(text.toLowerCase())).indexOf(e);
-    if (nth >= 0) out.push({ key: css + '|' + text + '|' + nth, step: { css, text, nth, label }, toggle: e.matches('[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded]') });
+    if (nth >= 0) out.push({ key: css + '|' + text + '|' + nth, step: { css, text, nth, label, kind: sig(e.parentElement) + '>' + sig(e) }, toggle: e.matches('[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded]') });
   }
   return out;
 }).then(per => per.flatMap(f => f.value.map(c => ({ ...c, key: f.prefix + c.key,
@@ -342,6 +364,10 @@ async function observe(page, consoleErrors) {
       const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
       const controls = 'a[href], button, input, select, textarea, label, summary, [role=button], [role=link], [role=checkbox], [role=switch], [role=menuitem], [role=tab], [contenteditable]';
       const out = [], groups = new Set();
+      // What kind of thing it is, shared by the same control in every row of a list: its parent's and its own tag and classes.
+      const sig = x => x ? x.tagName.toLowerCase() + [...x.classList].sort().map(c => '.' + c).join('') : '';
+      const MAX_SECTIONS = 10;
+      const shortNav = e => { const nav = e.closest('nav, [role=navigation]'); return !!nav && nav.querySelectorAll('button').length <= MAX_SECTIONS; };
       const add = (e, css, group) => {
         if (!visible(e) || e.closest('[aria-hidden="true"], [inert], [aria-haspopup], [aria-expanded], [role=listbox], [role=option]') || e.hasAttribute('disabled')) return;
         if (inPager(e)) return;
@@ -351,10 +377,15 @@ async function observe(page, consoleErrors) {
         const nth = Array.from(document.querySelectorAll(css)).filter(x => norm(x.textContent).toLowerCase().includes(text.toLowerCase())).indexOf(e);
         if (nth < 0) return;
         if (group) groups.add(group);
-        out.push({ css, text, nth, label: norm(e.getAttribute('aria-label')) || text });
+        // A tab, or a button of a short navigation (a page's sub-navigation between its sections), is a section of its
+        // own, like a section link: never one of a kind. A long one (a chat list's conversations) is a list's rows.
+        const section = e.matches('[role=tab]') || (e.matches('button') && shortNav(e));
+        out.push({ css, text, nth, label: norm(e.getAttribute('aria-label')) || text, ...(section ? {} : { kind: sig(e.parentElement) + '>' + sig(e) }) });
       };
       // The selected tab too: clicking it changes nothing, which keeps it from being taken for a view when reached from another tab.
       for (const e of root.querySelectorAll('[role=tab]')) add(e, '[role="tab"]');
+      // Buttons of a short navigation switch between the page's sections (a "Sub-navigation" of Document, Q&A, Url...).
+      for (const e of root.querySelectorAll('nav button, [role=navigation] button')) if (shortNav(e)) add(e, 'button');
       for (const e of root.querySelectorAll('tr button, [role=row] button, li button, [role=listitem] button'))
         if (/\b(view|details?|open|edit|manage|show|select)\b/i.test(norm(e.getAttribute('aria-label') || e.innerText))) add(e, 'button', e.closest('table, [role=grid], [role=table], ul, ol, [role=list]'));
       let looked = 0;
@@ -371,6 +402,7 @@ async function observe(page, consoleErrors) {
     // combobox's or select's list, and not a disclosure that's already open.
     toggles: (() => {
       const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+      const sig = x => x ? x.tagName.toLowerCase() + [...x.classList].sort().map(c => '.' + c).join('') : '';
       const out = [], seen = new Set();
       for (const e of document.querySelectorAll('button, [role=button], a')) {
         if (!e.matches('[aria-haspopup]:not([aria-haspopup=false]):not([aria-haspopup=listbox]):not([aria-haspopup=tree]):not([aria-haspopup=grid]), [aria-expanded=false]')
@@ -384,7 +416,7 @@ async function observe(page, consoleErrors) {
         const nth = Array.from(document.querySelectorAll(css)).filter(x => norm(x.textContent).toLowerCase().includes(text.toLowerCase())).indexOf(e);
         if (nth < 0) continue;
         seen.add(text.toLowerCase());
-        out.push({ css, text, nth, label });
+        out.push({ css, text, nth, label, kind: sig(e.parentElement) + '>' + sig(e) });
       }
       return out;
     })(),
@@ -628,7 +660,7 @@ async function runClick(page, consoleErrors, pending, job) {
   // The same layout with other content (the table sorted or paged, a filter applied) is the page itself: the scan
   // clicks that on the page.
   const after = await contentPrint(page);
-  if (after === before || layoutOf(after) === layoutOf(before)) return null;
+  if (after === before || layoutOf(after) === layoutOf(before)) return { landed, same: true };
   return { landed, view: job.viewName ?? (job.step.label || job.step.text), result: await observe(page, consoleErrors) };
 }
 
@@ -689,6 +721,7 @@ async function deleteSent() {
 }
 
 function acceptClick(job, outcome) {
+  if (outcome?.same) { missed(job); return; }
   if (!outcome || excluded(outcome.landed) || !isSafeCrawlUrl(outcome.landed)) return;
   const here = { url: job.url, clicks: [...job.clicks, job.step] };
   const steps = { from: relPath(job.url), clicks: here.clicks };
@@ -710,6 +743,17 @@ function acceptClick(job, outcome) {
     const key = routePattern(outcome.landed) + '#' + outcome.view.toLowerCase();
     if (seenViews.has(key)) return;
     seenViews.add(key);
+    if (job.step.kind) {
+      const layout = `${routePattern(outcome.landed)}|${job.step.kind}|${layoutOf(outcome.result.snapshot)}`;
+      const count = viewLayouts.get(layout) ?? 0;
+      if (count >= MAX_SAME_LAYOUT) {
+        sameLayoutViews++;
+        missed(job, true);
+        return;
+      }
+      viewLayouts.set(layout, count + 1);
+      kindMisses.delete(kindOf(job));
+    }
     accept(outcome.landed, outcome.result, { here, steps, view: outcome.view, dialog: outcome.dialog });
     return;
   }
@@ -747,6 +791,7 @@ async function worker() {
     const url = queue.shift();
     const job = url ? null : clickQueue.shift();
     if (job?.retryOf && resolvedLinks.has(job.retryOf)) continue; // an earlier click on this link worked
+    if (job && !job.retryOf && fullKinds.has(kindOf(job))) { sameLayoutViews++; continue; } // another row of a list already seen
     if (job) {
       active++;
       process.stderr.write(`TS_PROGRESS ${JSON.stringify({ url: `${job.url} › ${describeStep(job.step)}`, found: pages.length, visited: visited.size })}\n`);
@@ -839,6 +884,7 @@ try {
     looksSignedOut,
     brokenCount,
     broken,
+    sameLayoutViews,
     cleanup: cleanup && { marker: runMarker, ...cleanup },
     pages
   }));

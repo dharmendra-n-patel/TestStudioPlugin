@@ -103,9 +103,10 @@ export async function discoverPages({ repo, settings, session, progress, page = 
   const current = all.filter(p => !p.missingSince && (!page || onPage(p)));
   const summary = {
     pages: current.filter(p => !p.view).length, views: current.filter(p => p.view).length,
-    added: added.map(nameOf), missing: missing.map(nameOf), complete, brokenLinks: crawl.brokenCount ?? 0, signedIn: !!session,
+    added: added.map(nameOf), missing: missing.map(nameOf), complete, brokenLinks: crawl.brokenCount ?? 0, sameLayoutViews: crawl.sameLayoutViews ?? 0, signedIn: !!session,
   };
   const outcome = `${plural(summary.pages, 'page')} and ${plural(summary.views, 'view')}, ${summary.added.length} new, ${summary.missing.length} no longer found`
-    + `${summary.brokenLinks ? `, ${plural(summary.brokenLinks, 'broken link')}` : ''}, ${session ? 'signed in' : 'signed out'}`;
+    + `${summary.brokenLinks ? `, ${plural(summary.brokenLinks, 'broken link')}` : ''}`
+    + `${summary.sameLayoutViews ? `, ${plural(summary.sameLayoutViews, 'view')} laid out like ones kept left out` : ''}, ${session ? 'signed in' : 'signed out'}`;
   return { summary, complete, outcome };
 }

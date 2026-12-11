@@ -237,10 +237,16 @@ export const statusMessages = page => inFrames(page, () => {
   })).filter(m => m.text && m.text.length <= 200);
 }).then(per => fromFrames(per, ['sel'])).catch(() => []);
 
-/** 4.1.3: messages that appeared after a click that a screen reader isn't told about. `before` is statusMessages() before it. */
-export function unheardMessages(before, after, step) {
+/**
+ * 4.1.3: messages that appeared after a click that a screen reader isn't told about. `before` is statusMessages()
+ * before it; `live` is what live regions announced meanwhile (readLive): a message whose text was announced there,
+ * by a live region elsewhere on the page, was heard.
+ */
+export function unheardMessages(before, after, step, live = []) {
   const was = new Set(before.map(m => m.sel + '\n' + m.text));
-  return after.filter(m => !m.heard && !was.has(m.sel + '\n' + m.text)).map(m => ({
+  const norm = t => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const said = live.map(l => norm(l.text));
+  return after.filter(m => !m.heard && !was.has(m.sel + '\n' + m.text) && !said.some(t => t.includes(norm(m.text)))).map(m => ({
     id: 'ts-status-message', review: true, target: m.sel, html: m.html,
     summary: `After ${step.replace(/^Click/, 'clicking')}, “${m.text.slice(0, 80)}” appeared outside any live region, and focus didn't move to it, so a screen reader doesn't announce it. If it's a status or error message, put it in a role="status" (or role="alert") region that's on the page before the message is added.`,
   }));

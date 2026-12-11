@@ -4,6 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { mayChangeData } from './click-steps.mjs';
 
 export const MAX_TABS = 150;
 // Tabs that may leave focus on one element before it counts as stuck there: more than a date and time field has parts.
@@ -199,6 +200,152 @@ export async function runAxe(page, tags) {
 }
 
 /**
+ * Settles what axe left to review, other than text contrast (pixelContrast measures that), by looking at the element
+ * in its page, iframe or shadow root. Each verdict is 'pass' (the node is dropped; a rule left with no node counts as
+ * passed), 'fail' (it stays to review, saying what the check found) or null (it stays to review as axe said):
+ * - aria-valid-attr-value: aria-labelledby and aria-describedby IDs must be in the element's document or shadow root;
+ *   aria-controls on a control with aria-haspopup passes when its IDs are; otherwise a button whose name doesn't
+ *   look like it changes data is clicked, and passes when the IDs are there once it opens (it's closed again with
+ *   Escape, or a second click); an empty aria-checked fails on a role that needs it. An invalid
+ *   aria-current stays to review (axe would list it under this same message).
+ * - aria-prohibited-attr: a name (aria-label or aria-labelledby) on a div or span with no role fails: it has nothing
+ *   to name, and screen readers leave it out.
+ * - th-has-data-cells: a table passes when it has no data rows (an empty table) or every header has a cell in its
+ *   column (or row), even an empty one; it fails when a header has none.
+ * - link-in-text-block: a link in text passes when it's underlined or bordered, bolder, or its color has 3:1 against
+ *   the text around it; otherwise it fails.
+ * - bypass: the page passes with a main landmark, a heading or a skip link to an element that exists; otherwise it fails.
+ * - empty-table-header (an issue, not a review item: axe wants visible text): a header passes when screen readers have
+ *   a name for it, from aria-label or aria-labelledby, or text in it (visually hidden too, such as rvt-sr-only, or an
+ *   image's alt) that isn't hidden from them; otherwise it stays as axe reported it.
+ * Changes axe's { results, passes } in place.
+ */
+export async function verifyAxe(page, axe) {
+  for (const r of axe.results.filter(r => VERIFY.has(r.id) && (r.review || r.id === 'empty-table-header'))) {
+    const kept = [];
+    for (const n of r.nodes) {
+      const v = await verifyNode(page, r.id, n.target).catch(() => null);
+      if (v?.verdict === 'pass') continue;
+      if (v?.verdict === 'fail' && r.review) n.summary += '\nChecked in the page: ' + v.summary;
+      kept.push(n);
+    }
+    r.nodes = kept;
+    if (!kept.length && !axe.passes.some(p => p.id === r.id)) axe.passes.push({ id: r.id, tags: r.tags });
+  }
+  axe.results = axe.results.filter(r => r.nodes.length);
+}
+const VERIFY = new Set(['aria-valid-attr-value', 'aria-prohibited-attr', 'th-has-data-cells', 'link-in-text-block', 'bypass', 'empty-table-header']);
+
+async function verifyNode(page, rule, target) {
+  const at = await targetFrame(page, target);
+  if (!at) return null;
+  if (rule === 'bypass') return at.frame.frame.evaluate(() => {
+    const ok = document.querySelector('main, [role=main], h1, h2, h3, h4, h5, h6, [role=heading]') ||
+      [...document.querySelectorAll('a[href^="#"]')].slice(0, 3).some(a => a.getAttribute('href').length > 1 && document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))));
+    return ok ? { verdict: 'pass' } : { verdict: 'fail', summary: 'The page has no skip link to its content, no main landmark and no headings, so keyboard and screen reader users can\'t skip what repeats on every page. Add a <main> element (or a skip link to it) and headings.' };
+  });
+  const el = (await at.frame.frame.evaluateHandle(findTarget, at.sel).catch(() => null))?.asElement();
+  if (!el) return null;
+  try {
+    return await el.evaluate((e, rule) => {
+      const pass = { verdict: 'pass' }, fail = summary => ({ verdict: 'fail', summary });
+      const root = e.getRootNode(), ids = a => (e.getAttribute(a) || '').trim().split(/\s+/).filter(Boolean);
+      const missing = a => ids(a).filter(id => !root.getElementById?.(id));
+      const role = (e.getAttribute('role') || '').trim().split(/\s+/)[0];
+
+      if (rule === 'aria-valid-attr-value') {
+        const current = e.getAttribute('aria-current');
+        if (current !== null && !['page', 'step', 'location', 'date', 'time', 'true', 'false', ''].includes(current.trim())) return null;
+        const problems = [];
+        for (const a of ['aria-labelledby', 'aria-describedby']) {
+          const m = missing(a);
+          if (m.length) problems.push(`${a} points to ${m.map(id => `"${id}"`).join(', ')}, which ${m.length > 1 ? 'aren\'t' : 'isn\'t'} in this page${root === document ? '' : '\'s shadow root'}, so that text isn't announced.`);
+        }
+        const checkedRoles = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
+        if (e.getAttribute('aria-checked')?.trim() === '' && checkedRoles.includes(role) && !(e.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(e.type)))
+          problems.push(`aria-checked is empty on a ${role}, so screen readers don't announce whether it's checked. Set it to "true" or "false".`);
+        if (problems.length) return fail(problems.join('\n'));
+        const popup = !['false', null].includes(e.getAttribute('aria-haspopup'));
+        if (!popup || !missing('aria-controls').length) return pass;
+        const button = e.tagName === 'BUTTON' ? e.type !== 'submit' || !e.form : e.getAttribute('role') === 'button' && !e.closest('a[href]');
+        return button ? { verdict: null, open: (e.getAttribute('aria-label') || e.innerText || '').trim() } : null;
+      }
+
+      if (rule === 'aria-prohibited-attr') {
+        if (role || !/^(DIV|SPAN)$/.test(e.tagName)) return null;
+        const named = ['aria-label', 'aria-labelledby'].filter(a => e.hasAttribute(a));
+        return named.length ? fail(`${named.join(' and ')} on a <${e.tagName.toLowerCase()}> with no role names nothing, so screen readers don't announce it. Give the element a role that takes a name (such as region or group), or put the text in the page.`) : null;
+      }
+
+      if (rule === 'th-has-data-cells') {
+        // axe names the table; each of its headers is checked.
+        const table = e.closest('table');
+        if (!table) return null;
+        const rows = [...table.rows].filter(r => r.closest('table') === table);
+        const data = rows.filter(r => [...r.cells].some(c => c.tagName === 'TD'));
+        if (!data.length) return pass;
+        const col = c => { let i = 0; for (const x of c.parentElement.cells) { if (x === c) return i; i += x.colSpan || 1; } return -1; };
+        const empty = [];
+        for (const th of rows.flatMap(r => [...r.cells].filter(c => c.tagName === 'TH'))) {
+          if (e.tagName === 'TH' && th !== e) continue;
+          const row = th.parentElement, rowCells = [...row.cells].some(c => c.tagName === 'TD');
+          const isRowHeader = th.scope === 'row' || th.getAttribute('role') === 'rowheader' || (th.scope !== 'col' && rowCells);
+          const start = col(th), end = start + (th.colSpan || 1);
+          const ok = isRowHeader ? rowCells : data.some(r => [...r.cells].some(c => { const s = col(c); return s < end && s + (c.colSpan || 1) > start; }));
+          if (!ok) empty.push(`“${th.textContent.trim().slice(0, 40)}”`);
+        }
+        return !empty.length ? pass : fail(`No data cell is in the ${empty.length > 1 ? 'columns (or rows) of the headers' : 'column (or row) of the header'} ${empty.join(', ')}, so ${empty.length > 1 ? 'they head' : 'it heads'} nothing. Remove ${empty.length > 1 ? 'them' : 'it'}, or add the cells.`);
+      }
+
+      if (rule === 'empty-table-header') {
+        const named = (e.getAttribute('aria-label') || '').trim() ||
+          ids('aria-labelledby').map(id => root.getElementById?.(id)?.textContent || '').join('').trim();
+        if (named) return pass;
+        const heard = n => {
+          if (n.nodeType === 3) return n.textContent.trim() !== '';
+          if (n.nodeType !== 1 || n.getAttribute('aria-hidden') === 'true') return false;
+          const st = getComputedStyle(n);
+          if (st.display === 'none' || st.visibility === 'hidden') return false;
+          if (n.tagName === 'IMG') return !!(n.getAttribute('alt') || '').trim();
+          return !!(n.getAttribute('aria-label') || '').trim() || [...n.childNodes].some(heard);
+        };
+        return [...e.childNodes].some(heard) ? pass : null;
+      }
+
+      if (rule === 'link-in-text-block') {
+        const s = getComputedStyle(e);
+        if (/underline/.test(s.textDecorationLine) || parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none') return pass;
+        let block = e.parentElement;
+        while (block && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
+        if (!block) return null;
+        const b = getComputedStyle(block);
+        if ((+s.fontWeight >= 600) !== (+b.fontWeight >= 600)) return pass;
+        const rgb = c => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+        const lum = c => rgb(c).map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const [l1, l2] = [lum(s.color), lum(b.color)], ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        return ratio >= 3 ? pass : fail(`The link is told from the text around it by color alone, and its color has only ${ratio.toFixed(2)}:1 against that text, where 3:1 is needed. Underline the link, or darken or lighten it.`);
+      }
+      return null;
+    }, rule).then(v => v?.open !== undefined ? openPopup(page, el, v.open) : v);
+  } finally { await el.dispose(); }
+}
+
+// Opens a popup button to see whether what its aria-controls names is there once open, then closes it again.
+async function openPopup(page, el, name) {
+  if (mayChangeData(name)) return null;
+  const url = page.url();
+  await el.click({ timeout: 2000 });
+  await page.waitForTimeout(300);
+  const there = await el.evaluate(e => { const root = e.getRootNode(); return (e.getAttribute('aria-controls') || '').trim().split(/\s+/).every(id => root.getElementById(id)); }).catch(() => false);
+  if (page.url() === url && await el.evaluate(e => e.getAttribute('aria-expanded') === 'true').catch(() => false)) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+    if (await el.evaluate(e => e.getAttribute('aria-expanded') === 'true').catch(() => false)) await el.click({ timeout: 2000 }).catch(() => { });
+  }
+  return there ? { verdict: 'pass' } : null;
+}
+
+/**
  * The Accessibility Test Framework's clickable-area checks, for the web: targets under 44 px (axe checks WCAG's 24),
  * elements that look clickable but aren't controls, and links with one name and different destinations. In the page
  * and the app's iframes (appFrames).
@@ -243,7 +390,19 @@ export async function runScannerChecks(page) {
     // One finding per name, on its first element, keyed by the name (sameName: its markup isn't part of the key), so
     // a control repeated in every card or chat answer is one item, not one per copy and per state.
     const dup = [];
-    const once = (kind, name, list, text) => dup.push({ target: cssPath(list[0]), html: html(list[0]), key: `${kind} named "${name}"`, sameName: true,
+    // What a screen reader user hears around a control: its description, and the label of the row, list item, card,
+    // region, dialog or fieldset it's in (a row or list item with no label: its text). Controls of one name that
+    // this tells apart (an "Edit" in each row) are clear in context (2.4.4, 2.4.6), so they aren't reported.
+    const textOf = ids => (ids || '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)?.innerText || '').join(' ');
+    const context = e => {
+      const c = e.closest('tr, [role=row], li, [role=listitem], article, [role=article], dialog, [role=dialog], fieldset, [role=region], [role=group], section[aria-label], section[aria-labelledby]');
+      const own = c && (c.getAttribute('aria-label') || textOf(c.getAttribute('aria-labelledby')) ||
+        c.querySelector(':scope > legend, :scope > caption, h1, h2, h3, h4, h5, h6, [role=heading]')?.innerText ||
+        (c.matches('tr, [role=row], li, [role=listitem]') ? c.innerText : ''));
+      return ((own || '') + ' ' + textOf(e.getAttribute('aria-describedby'))).replace(/\s+/g, ' ').trim().toLowerCase();
+    };
+    const apart = list => { const keys = list.map(context); return keys.every(Boolean) && new Set(keys).size === list.length; };
+    const once = (kind, name, list, text) => apart(list) || dup.push({ target: cssPath(list[0]), html: html(list[0]), key: `${kind} named "${name}"`, sameName: true,
       summary: text + ' This is the first of them.' });
     for (const [name, links] of byName) {
       const places = new Set(links.map(a => a.href.split('#')[0])).size;
@@ -437,8 +596,14 @@ export async function textCheck(page, { lineLength = false } = {}) {
         const cut = (hx && (t.right > c.right + 2 || t.left < c.left - 2)) || (hy && t.bottom > c.bottom + 2);
         if ((ellipsis || cut) && !seen.has(n)) {
           seen.add(n);
-          out.clipped.push({ target: cssPath(n), html: html(n), rect: doc(c),
-            summary: ellipsis ? 'The text ends in an ellipsis: "' + (n.innerText || '').trim().slice(0, 80) + '"' : 'The text runs past the edge of a box that hides overflow, so part of it is cut off.' });
+          // The whole text kept in a title or accessible name (on the box or a control around it): still to review,
+          // since a title shows only on hover, but not an issue.
+          const full = (n.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          const kept = full && [n, n.closest('a, button, [role=button], [role=link], td, th, [role=cell], [role=gridcell]')].some(x => x &&
+            ['title', 'aria-label'].some(a => (x.getAttribute(a) || '').replace(/\s+/g, ' ').trim().toLowerCase().includes(full)));
+          out.clipped.push({ target: cssPath(n), html: html(n), rect: doc(c), review: !!kept,
+            summary: (ellipsis ? 'The text ends in an ellipsis: "' + (n.innerText || '').trim().slice(0, 80) + '"' : 'The text runs past the edge of a box that hides overflow, so part of it is cut off.') +
+              (kept ? ' Its whole text is in its title or accessible name; check that people who can\'t hover (keyboard, touch) can read it too.' : '') });
         }
         break;
       }
@@ -525,10 +690,20 @@ export async function reflowCheck(page) {
       if (r.right <= width + 1) continue;
       const p = e.parentElement, pr = p && p.getBoundingClientRect();
       if (p && p !== document.body && pr.right > width + 1) continue; // its parent sticks out too: report the parent
-      // Tables, maps, diagrams and code are allowed to scroll in two directions.
+      // Tables, maps, diagrams and code are allowed to scroll in two directions. Where hiding one stops the page
+      // scrolling sideways, it alone is the cause: a review item, not an issue.
       const exempt = /^(TABLE|PRE|CODE|CANVAS|VIDEO|IMG|svg)$/.test(e.tagName);
-      wide.push({ target: cssPath(e), html: html(e), rect: { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height },
-        summary: `At ${width} px the page scrolls sideways by ${overflow} px; this element ends at ${Math.round(r.right)} px.` + (exempt ? ' (Tables, maps and code may scroll; check whether this one must.)' : '') });
+      let alone = false;
+      if (exempt) {
+        const was = e.style.getPropertyValue('display'), pri = e.style.getPropertyPriority('display');
+        e.style.setProperty('display', 'none', 'important');
+        alone = document.documentElement.scrollWidth - document.documentElement.clientWidth <= 1;
+        if (was) e.style.setProperty('display', was, pri); else e.style.removeProperty('display');
+        if (!e.getAttribute('style')) e.removeAttribute('style');
+      }
+      wide.push({ target: cssPath(e), html: html(e), rect: { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }, review: alone,
+        summary: `At ${width} px the page scrolls sideways by ${overflow} px; this element ends at ${Math.round(r.right)} px.` +
+          (alone ? ' Only this element makes the page scroll, and tables, maps and code may scroll; check whether this one must.' : exempt ? ' (Tables, maps and code may scroll; check whether this one must.)' : '') });
       if (wide.length >= 5) break;
     }
     return wide.length ? wide : [{ target: 'html', html: '<html>', rect: { x: 0, y: 0, w: width, h: 10 }, summary: `At ${width} px the page scrolls sideways by ${overflow} px.` }];
@@ -652,7 +827,7 @@ export async function highlight(page, target) {
 
 export const clearHighlight = page => page.evaluate(() => document.getElementById('__ts_hl')?.remove()).catch(() => { });
 
-const MAX_PIXEL_CONTRAST = 20;
+const MAX_PIXEL_CONTRAST = 200;
 let PNG;
 /**
  * Text contrast axe couldn't decide (a pseudo-element, an image or a gradient behind it, overlapping boxes), measured
@@ -852,7 +1027,7 @@ export async function tabWalk(page, onStop, { skipLink = true } = {}) {
     if (!e || e === document.body || e === document.documentElement) return { body: true };
     if (e.tagName === 'IFRAME') {
       const r = e.getBoundingClientRect();
-      return { frame: true, sel: window.__ts.cssPath(e), top: r.top + scrollY + e.clientTop, dialog: !!e.closest('dialog, [role=dialog], [role=alertdialog]') };
+      return { frame: true, sel: window.__ts.cssPath(e), top: r.top + scrollY + e.clientTop, left: r.left + scrollX + e.clientLeft, dialog: !!e.closest('dialog, [role=dialog], [role=alertdialog]') };
     }
     [e, e.parentElement].forEach(n => n && n.getAnimations && n.getAnimations().forEach(a => { try { a.finish(); } catch { } }));
     const r = e.getBoundingClientRect();
@@ -861,6 +1036,7 @@ export async function tabWalk(page, onStop, { skipLink = true } = {}) {
     // A tagged control focus landed inside: one that moves focus on into itself (a conversation to its latest message).
     const box = e.parentElement?.closest('[data-ts-k]');
     return { k, within: box ? +box.getAttribute('data-ts-k') : -1, sel: window.__ts.cssPath(e), html: window.__ts.html(e), top: r.top + scrollY,
+      left: r.left + scrollX, right: r.right + scrollX,
       visible: k < 0 || now !== window.__tsBase[k], dialog: !!e.closest('dialog, [role=dialog], [role=alertdialog]') };
   };
   // A stop is known by the tag put on it above, not its selector, which changes when the page changes around it (a
@@ -869,16 +1045,16 @@ export async function tabWalk(page, onStop, { skipLink = true } = {}) {
   // third-party iframe, or an iframe of the app's with nothing in it focused.
   const focused = async () => {
     // An iframe in a dialog (a chat widget's) puts everything in it in the dialog.
-    let frame = main, prefix = '', top = 0, dialog = false;
+    let frame = main, prefix = '', top = 0, left = 0, dialog = false;
     for (;;) {
       const s = frame === main ? await frame.evaluate(read) : await frame.evaluate(read).catch(() => null); // an iframe may be navigating
       if (!s) return { frame: true };
-      if (!s.frame) return !prefix ? s : s.body ? { frame: true } : { ...s, sel: prefix + s.sel, top: s.top + top, dialog: s.dialog || dialog };
+      if (!s.frame) return !prefix ? s : s.body ? { frame: true } : { ...s, sel: prefix + s.sel, top: s.top + top, left: s.left + left, right: s.right + left, dialog: s.dialog || dialog };
       const h = await frame.evaluateHandle(() => document.activeElement);
       const child = await h.asElement()?.contentFrame().catch(() => null);
       await h.dispose();
       if (!child || urlOf(child)?.hostname !== host) return { frame: true };
-      frame = child; prefix += s.sel + ' | '; top += s.top; dialog ||= s.dialog;
+      frame = child; prefix += s.sel + ' | '; top += s.top; left += s.left; dialog ||= s.dialog;
     }
   };
   const id = s => s.k >= 0 ? 'k' + s.k : s.sel;
@@ -984,6 +1160,8 @@ export function analyzeWalk(walk) {
   for (let i = 1; i < walk.stops.length && jumps < MAX_ORDER_REVIEWS_PER_PAGE; i++) {
     const prev = walk.stops[i - 1], cur = walk.stops[i];
     if (prev.dialog || cur.dialog || cur.wrapped || cur.top >= prev.top - BACKWARD_JUMP_PX) continue;
+    // Up into the next column to the right (from the end of a sidebar to the top of the main content) is reading order.
+    if (cur.left >= prev.right - 1) continue;
     jumps++;
     add('ts-focus-order', cur, `Tab moved focus up ${Math.round(prev.top - cur.top)} px, from ${prev.sel} to this element. Check that this order matches how the page reads.`, true);
   }
